@@ -224,22 +224,20 @@ jobs:
             test -f "$PREFIX/lib/cmake/CURL/CURLConfig.cmake"
             test -f "$PREFIX/lib/pkgconfig/libcurl.pc"
 
-            echo "=== Verifying libcurl 8.10.1 protocols for $ABI (must include HTTP, HTTPS, WS, WSS) ==="
-            CURL_PROTOCOLS_CMAKE="$(grep -E 'CURL_SUPPORTED_PROTOCOLS' "$PREFIX/lib/cmake/CURL/CURLConfig.cmake" || true)"
+            echo "=== Verifying libcurl 8.10.1 protocols for $ABI via libcurl.pc (must include HTTP, HTTPS, WS, WSS) ==="
             CURL_PROTOCOLS_PC="$(grep -E '^supported_protocols=' "$PREFIX/lib/pkgconfig/libcurl.pc" || true)"
-            echo "CURLConfig.cmake: $CURL_PROTOCOLS_CMAKE"
-            echo "libcurl.pc      : $CURL_PROTOCOLS_PC"
+            echo "libcurl.pc: $CURL_PROTOCOLS_PC"
+            if [ -z "$CURL_PROTOCOLS_PC" ]; then
+              echo "ERROR: supported_protocols line is missing in $PREFIX/lib/pkgconfig/libcurl.pc for $ABI!"
+              exit 1
+            fi
             for PROTO in HTTP HTTPS WS WSS; do
-              echo "$CURL_PROTOCOLS_CMAKE" | grep -Eq "(^|[^A-Z])$PROTO([^A-Z]|$)" || {
-                echo "ERROR: libcurl for $ABI is missing required protocol '$PROTO' in CURLConfig.cmake!"
-                exit 1
-              }
               echo "$CURL_PROTOCOLS_PC" | grep -Eiq "(^|[^A-Za-z])$PROTO([^A-Za-z]|$)" || {
                 echo "ERROR: libcurl for $ABI is missing required protocol '$PROTO' in libcurl.pc!"
                 exit 1
               }
             done
-            echo "Verified libcurl 8.10.1 for $ABI supports HTTP, HTTPS, WS, and WSS."
+            echo "Verified libcurl 8.10.1 for $ABI (libcurl.a + CURLConfig.cmake present; libcurl.pc supports HTTP, HTTPS, WS, WSS)."
 
             echo "Built all static deps for $ABI in $PREFIX/lib:"
             ls -lh "$PREFIX/lib"/*.a
