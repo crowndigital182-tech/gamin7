@@ -154,6 +154,7 @@ jobs:
             echo "=== [2/4] Building Opus 1.5.2 static lib for $ABI ==="
             cmake -S /tmp/native-deps-src/opus -B "/tmp/native-deps-src/opus-build-$ABI" -G Ninja \
               -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+              -DCMAKE_BUILD_TYPE=Release \
               -DANDROID_ABI="$ABI" \
               -DANDROID_PLATFORM=android-24 \
               -DBUILD_SHARED_LIBS=OFF \
@@ -168,6 +169,7 @@ jobs:
             echo "=== [3/4] Building json-c 0.17 static lib for $ABI ==="
             cmake -S /tmp/native-deps-src/json-c -B "/tmp/native-deps-src/jsonc-build-$ABI" -G Ninja \
               -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+              -DCMAKE_BUILD_TYPE=Release \
               -DANDROID_ABI="$ABI" \
               -DANDROID_PLATFORM=android-24 \
               -DBUILD_SHARED_LIBS=OFF \
@@ -183,6 +185,7 @@ jobs:
             echo "=== [4/4] Building libcurl 8.10.1 static lib (HTTP/HTTPS/WS/WSS) for $ABI ==="
             cmake -S /tmp/native-deps-src/curl -B "/tmp/native-deps-src/curl-build-$ABI" -G Ninja \
               -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+              -DCMAKE_BUILD_TYPE=Release \
               -DANDROID_ABI="$ABI" \
               -DANDROID_PLATFORM=android-24 \
               -DBUILD_SHARED_LIBS=OFF \
@@ -227,6 +230,8 @@ jobs:
             echo "=== Verifying libcurl 8.10.1 protocols for $ABI via libcurl.pc (must include HTTP, HTTPS, WS, WSS) ==="
             CURL_PROTOCOLS_PC="$(grep -E '^supported_protocols=' "$PREFIX/lib/pkgconfig/libcurl.pc" || true)"
             echo "libcurl.pc: $CURL_PROTOCOLS_PC"
+            echo "--- CURLConfig.cmake summary ($ABI) ---"
+            grep -vE '^\s*(#|$)' "$PREFIX/lib/cmake/CURL/CURLConfig.cmake" | head -n 40 || true
             if [ -z "$CURL_PROTOCOLS_PC" ]; then
               echo "ERROR: supported_protocols line is missing in $PREFIX/lib/pkgconfig/libcurl.pc for $ABI!"
               exit 1
