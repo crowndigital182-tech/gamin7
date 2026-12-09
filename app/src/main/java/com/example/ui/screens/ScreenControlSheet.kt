@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
@@ -58,7 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,11 +72,16 @@ import com.example.hardware.ChiakiVideoCodec
 import com.example.hardware.ConsoleHardwareController
 import com.example.hardware.ConsoleLiveTelemetry
 import com.example.hardware.ConsolePowerState
+import com.example.hardware.ConsoleQuickMacro
 import com.example.hardware.LanDiagnosticEntry
 import com.example.hardware.LiveScreenMonitorView
 import com.example.hardware.NativeStreamState
 import com.example.hardware.PingStatus
 import com.example.hardware.StationStreamSessionState
+import com.example.hardware.StreamQuickActionBar
+import com.example.hardware.XboxStationStreamState
+import com.example.hardware.XboxStreamState
+import com.example.hardware.XboxWebRtcEngine
 import kotlinx.coroutines.delay
 import com.example.ui.theme.AmberPause
 import com.example.ui.theme.AmberPauseBg
@@ -92,6 +95,7 @@ import com.example.ui.theme.NeonVioletBright
 import com.example.ui.theme.NeonVioletContainer
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.PlatformXboxGreen
 import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.TextPrimary
@@ -107,6 +111,8 @@ fun ScreenControlModal(
     lanDiagnostics: List<LanDiagnosticEntry>,
     scanningLan: Boolean,
     nativeSessionState: StationStreamSessionState?,
+    xboxSessionState: XboxStationStreamState?,
+    isXboxSignedIn: Boolean,
     hardwareController: ConsoleHardwareController,
     onPowerOn: () -> Unit,
     onPowerOff: () -> Unit,
@@ -115,14 +121,18 @@ fun ScreenControlModal(
     onRefreshTelemetry: () -> Unit,
     onScanLan: () -> Unit,
     onOpenPairing: () -> Unit,
+    onOpenXboxAuth: () -> Unit,
     onStartNativeStream: (ChiakiVideoCodec) -> Unit,
     onStopNativeStream: () -> Unit,
     onToggleNativeMute: () -> Unit,
     onSendNativeStandby: () -> Unit,
+    onStartXboxStream: () -> Unit,
+    onStopXboxStream: () -> Unit,
+    onToggleXboxMute: () -> Unit,
+    onExecuteQuickMacro: (ConsoleQuickMacro) -> Unit,
     onEditNetwork: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     val strings = LocalAppStrings.current
     var isFullscreen by remember { mutableStateOf(false) }
     var showGamepadOverlay by remember { mutableStateOf(false) }
@@ -132,10 +142,15 @@ fun ScreenControlModal(
     val isPlayStation = station.platformEnum == ConsolePlatform.PS5 || station.platformEnum == ConsolePlatform.PS4
     val nativeLoaded = ChiakiNativeBridge.isNativeLibraryLoaded
     val hevcSupported = remember { ChiakiNativeBridge.supportsHardwareHevc() }
-    val isNativeStreamingThisStation = nativeLoaded && nativeSessionState != null &&
+    val isNativeStreamingThisStation = isPlayStation && nativeLoaded && nativeSessionState != null &&
         (nativeSessionState.state == NativeStreamState.STREAMING ||
             nativeSessionState.state == NativeStreamState.CONNECTING ||
             nativeSessionState.state == NativeStreamState.RECONNECTING)
+    val isXboxStreamingThisStation = !isPlayStation && xboxSessionState != null &&
+        (xboxSessionState.state == XboxStreamState.STREAMING ||
+            xboxSessionState.state == XboxStreamState.CONNECTING ||
+            xboxSessionState.state == XboxStreamState.AUTHENTICATING)
+    val isAnyLiveStreamActive = isNativeStreamingThisStation || isXboxStreamingThisStation
 
     LaunchedEffect(station.id, station.ipAddress) {
         if (station.ipAddress.isNotBlank()) {
@@ -150,6 +165,7 @@ fun ScreenControlModal(
     DisposableEffect(station.id) {
         onDispose {
             onStopNativeStream()
+            onStopXboxStream()
         }
     }
 
@@ -170,16 +186,37 @@ fun ScreenControlModal(
                     isFullscreen = true,
                     onToggleFullscreen = { isFullscreen = false },
                     nativeSessionState = nativeSessionState,
-                    showGamepadOverlay = showGamepadOverlay && isNativeStreamingThisStation,
+                    xboxSessionState = xboxSessionState,
+                    showGamepadOverlay = showGamepadOverlay && isAnyLiveStreamActive,
                     onToggleGamepad = { showGamepadOverlay = !showGamepadOverlay },
                     onControllerStateChange = { state ->
                         ChiakiNativeBridge.sendControllerState(station.id, state)
                     },
+                    onXboxControllerStateChange = { state ->
+                        XboxWebRtcEngine.sendControllerState(station.id, state)
+                    },
                     onToggleNativeMute = onToggleNativeMute,
                     onReconnectNative = { onStartNativeStream(selectedCodec) },
+                    onToggleXboxMute = onToggleXboxMute,
+                    onReconnectXbox = onStartXboxStream,
                     streamEngine = hardwareController.streamEngine,
                     modifier = Modifier.fillMaxSize()
                 )
+
+                if (isAnyLiveStreamActive && !showGamepadOverlay) {
+                    StreamQuickActionBar(
+                        platform = station.platformEnum,
+                        streamActive = true,
+                        gamepadVisible = showGamepadOverlay,
+                        onQuickMacro = onExecuteQuickMacro,
+                        onWakeConsole = onWakeConsole,
+                        onToggleGamepad = { showGamepadOverlay = !showGamepadOverlay },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
             }
         } else {
             Surface(
@@ -238,7 +275,7 @@ fun ScreenControlModal(
                         }
                     }
 
-                    // Live Screen Surface (Per-station Native libchiaki SurfaceView if compiled + streaming, or RTSP/HLS/MJPEG, or honest status)
+                    // Live Screen Surface (PlayStation libchiaki SurfaceView OR Xbox xHome WebRTC SurfaceViewRenderer)
                     LiveScreenMonitorView(
                         stationId = station.id,
                         platform = station.platformEnum,
@@ -246,18 +283,100 @@ fun ScreenControlModal(
                         isFullscreen = false,
                         onToggleFullscreen = { isFullscreen = true },
                         nativeSessionState = nativeSessionState,
-                        showGamepadOverlay = showGamepadOverlay && isNativeStreamingThisStation,
+                        xboxSessionState = xboxSessionState,
+                        showGamepadOverlay = showGamepadOverlay && isAnyLiveStreamActive,
                         onToggleGamepad = { showGamepadOverlay = !showGamepadOverlay },
                         onControllerStateChange = { state ->
                             ChiakiNativeBridge.sendControllerState(station.id, state)
                         },
+                        onXboxControllerStateChange = { state ->
+                            XboxWebRtcEngine.sendControllerState(station.id, state)
+                        },
                         onToggleNativeMute = onToggleNativeMute,
                         onReconnectNative = { onStartNativeStream(selectedCodec) },
+                        onToggleXboxMute = onToggleXboxMute,
+                        onReconnectXbox = onStartXboxStream,
                         streamEngine = hardwareController.streamEngine,
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f)
                     )
+
+                    // Unified Quick-Action Bar (Home / Close Game / Switch Game / Gamepad / Sleep / Wake)
+                    StreamQuickActionBar(
+                        platform = station.platformEnum,
+                        streamActive = isAnyLiveStreamActive,
+                        gamepadVisible = showGamepadOverlay,
+                        onQuickMacro = onExecuteQuickMacro,
+                        onWakeConsole = onWakeConsole,
+                        onToggleGamepad = { showGamepadOverlay = !showGamepadOverlay }
+                    )
+
+                    // Xbox In-App WebRTC Stream Controls
+                    if (!isPlayStation) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (isXboxStreamingThisStation) {
+                                        onStopXboxStream()
+                                    } else if (!isXboxSignedIn || station.xboxLiveId.isBlank()) {
+                                        onOpenXboxAuth()
+                                    } else {
+                                        onStartXboxStream()
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isXboxStreamingThisStation) CrimsonStop else PlatformXboxGreen,
+                                    contentColor = if (isXboxStreamingThisStation) Color.White else Color(0xFF042219)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp)
+                                    .testTag("xbox_webrtc_stream_toggle_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isXboxStreamingThisStation) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                    contentDescription = null
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isXboxStreamingThisStation) strings.xboxStopStream else strings.xboxStartStream,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (isXboxStreamingThisStation) {
+                                OutlinedButton(
+                                    onClick = { showGamepadOverlay = !showGamepadOverlay },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, PlatformXboxGreen),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (showGamepadOverlay) EmeraldActiveBg else ObsidianElevated,
+                                        contentColor = TextPrimary
+                                    ),
+                                    modifier = Modifier
+                                        .height(52.dp)
+                                        .testTag("xbox_toggle_gamepad_button")
+                                ) {
+                                    Icon(Icons.Default.SportsEsports, contentDescription = strings.toggleGamepadLabel)
+                                }
+                            }
+                        }
+
+                        if (isXboxStreamingThisStation) {
+                            Text(
+                                text = strings.changeGameViaGamepadHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
 
                     // Native Chiaki In-App Stream Controls — ONLY displayed when libchiaki_jni.so is genuinely loaded in the APK
                     if (isPlayStation && nativeLoaded) {
@@ -524,6 +643,57 @@ fun ScreenControlModal(
                                         )
                                     }
                                 }
+                            } else {
+                                val xboxReady = isXboxSignedIn && station.xboxLiveId.isNotBlank()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (xboxReady) EmeraldActiveBg else AmberPauseBg,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (xboxReady) PlatformXboxGreen.copy(alpha = 0.7f) else AmberPause.copy(alpha = 0.7f)
+                                        )
+                                    ) {
+                                        Text(
+                                            text = if (xboxReady) strings.xboxAccountLinkedBadge else strings.xboxAccountUnlinkedBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (xboxReady) PlatformXboxGreen else AmberPause,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = onOpenXboxAuth,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, PlatformXboxGreen.copy(alpha = 0.75f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = EmeraldActiveBg,
+                                            contentColor = TextPrimary
+                                        ),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("open_xbox_auth_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Key,
+                                            contentDescription = null,
+                                            tint = PlatformXboxGreen,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = strings.xboxConnectAccountAction,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -617,30 +787,7 @@ fun ScreenControlModal(
                         }
                     }
 
-                    // Official External Remote App Launcher (Xbox only; PlayStation uses embedded libchiaki engine)
-                    if (!isPlayStation) {
-                        Button(
-                            onClick = {
-                                hardwareController.launchOfficialRemoteApp(context, station.platformEnum)
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = NeonViolet,
-                                contentColor = Color.White
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("launch_official_remote_app_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = strings.openXboxApp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+                    // Embedded engines handle both PlayStation (libchiaki) and Xbox (xHome WebRTC) inside Crown Gaming.
 
                     if (!hardwareFeedback.isNullOrBlank()) {
                         Surface(

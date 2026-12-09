@@ -109,6 +109,27 @@ data class StoredPairingCredentials(
     fun isComplete(): Boolean = registKeyHex.isNotBlank() && rpKeyHex.isNotBlank()
 }
 
+/**
+ * Local-only AES-256-GCM encrypted Xbox OAuth2 & xHome streaming session credentials.
+ * Stored exclusively on the staff device (never written to Firestore).
+ */
+data class StoredXboxAuth(
+    val refreshToken: String,
+    val msAccessToken: String = "",
+    val xblToken: String = "",
+    val userHash: String = "",
+    val xstsGssvToken: String = "",
+    val xHomeGsToken: String = "",
+    val expiresAtEpochMs: Long = 0L,
+    val accountLabel: String = "",
+    val savedAtEpochMs: Long = System.currentTimeMillis()
+) {
+    fun hasValidGsToken(nowEpochMs: Long = System.currentTimeMillis()): Boolean =
+        xHomeGsToken.isNotBlank() && (expiresAtEpochMs == 0L || expiresAtEpochMs - nowEpochMs > 120_000L)
+
+    fun canAutoRefresh(): Boolean = refreshToken.isNotBlank()
+}
+
 interface PairingKeyStorage {
     fun getString(key: String): String?
     fun putString(key: String, value: String)
@@ -193,6 +214,60 @@ class PairingKeyVault(
         storage.remove(keyFor(stationId))
     }
 
+    fun saveXboxAuth(auth: StoredXboxAuth): Boolean {
+        return try {
+            val fields = listOf(
+                auth.refreshToken.trim(),
+                auth.msAccessToken.trim(),
+                auth.xblToken.trim(),
+                auth.userHash.trim(),
+                auth.xstsGssvToken.trim(),
+                auth.xHomeGsToken.trim(),
+                auth.expiresAtEpochMs.toString(),
+                auth.accountLabel.trim(),
+                auth.savedAtEpochMs.toString()
+            ).joinToString("|") { Base64Compat.encode(it.toByteArray(Charsets.UTF_8)) }
+
+            val encrypted = encrypt(fields.toByteArray(Charsets.UTF_8))
+            storage.putString(XBOX_AUTH_KEY, encrypted)
+            true
+        } catch (e: Exception) {
+            safeLogWarn("Failed to save encrypted Xbox auth: ${e.message}")
+            false
+        }
+    }
+
+    fun loadXboxAuth(): StoredXboxAuth? {
+        val blob = storage.getString(XBOX_AUTH_KEY) ?: return null
+        return try {
+            val plain = String(decrypt(blob), Charsets.UTF_8)
+            val parts = plain.split("|").map { encodedField ->
+                if (encodedField.isEmpty()) "" else {
+                    String(Base64Compat.decode(encodedField) ?: ByteArray(0), Charsets.UTF_8)
+                }
+            }
+            if (parts.size < 7) return null
+            StoredXboxAuth(
+                refreshToken = parts[0],
+                msAccessToken = parts[1],
+                xblToken = parts[2],
+                userHash = parts[3],
+                xstsGssvToken = parts[4],
+                xHomeGsToken = parts[5],
+                expiresAtEpochMs = parts[6].toLongOrNull() ?: 0L,
+                accountLabel = parts.getOrNull(7).orEmpty(),
+                savedAtEpochMs = parts.getOrNull(8)?.toLongOrNull() ?: 0L
+            )
+        } catch (e: Exception) {
+            safeLogWarn("Failed to decrypt Xbox auth: ${e.message}")
+            null
+        }
+    }
+
+    fun removeXboxAuth() {
+        storage.remove(XBOX_AUTH_KEY)
+    }
+
     private fun keyFor(stationId: String): String = "enc_pair_$stationId"
 
     private fun getOrCreateSecretKey(): SecretKey {
@@ -265,6 +340,7 @@ class PairingKeyVault(
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "crown_gaming_rp_aes_key_v1"
         private const val LOCAL_FALLBACK_KEY_PREF = "_jvm_aes_fallback"
+        private const val XBOX_AUTH_KEY = "enc_xbox_oauth_xhome_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_TAG_BITS = 128
     }

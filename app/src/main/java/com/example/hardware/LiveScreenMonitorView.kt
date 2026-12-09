@@ -82,11 +82,15 @@ fun LiveScreenMonitorView(
     isFullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
     nativeSessionState: StationStreamSessionState? = null,
+    xboxSessionState: XboxStationStreamState? = null,
     showGamepadOverlay: Boolean = false,
     onToggleGamepad: (() -> Unit)? = null,
     onControllerStateChange: (ChiakiControllerState) -> Unit = {},
+    onXboxControllerStateChange: (XboxControllerState) -> Unit = {},
     onToggleNativeMute: () -> Unit = {},
     onReconnectNative: () -> Unit = {},
+    onToggleXboxMute: () -> Unit = {},
+    onReconnectXbox: () -> Unit = {},
     streamEngine: ConsoleStreamEngine = DefaultConsoleStreamEngine(),
     modifier: Modifier = Modifier
 ) {
@@ -103,6 +107,17 @@ fun LiveScreenMonitorView(
         (nativeSessionState.state == NativeStreamState.ERROR ||
             nativeSessionState.state == NativeStreamState.DISCONNECTED) &&
         !nativeSessionState.lastError.isNullOrBlank()
+
+    val xboxActive = platform == ConsolePlatform.XBOX &&
+        xboxSessionState != null &&
+        (xboxSessionState.state == XboxStreamState.STREAMING ||
+            xboxSessionState.state == XboxStreamState.CONNECTING ||
+            xboxSessionState.state == XboxStreamState.AUTHENTICATING)
+    val xboxFault = platform == ConsolePlatform.XBOX &&
+        xboxSessionState != null &&
+        (xboxSessionState.state == XboxStreamState.ERROR ||
+            xboxSessionState.state == XboxStreamState.DISCONNECTED) &&
+        !xboxSessionState.lastError.isNullOrBlank()
 
     Box(
         modifier = modifier
@@ -122,6 +137,62 @@ fun LiveScreenMonitorView(
                 onReconnect = onReconnectNative,
                 onToggleFullscreen = onToggleFullscreen
             )
+            return@Box
+        }
+
+        if (xboxActive && xboxSessionState != null) {
+            NativeXboxWebRtcSurfaceViewer(
+                stationId = stationId,
+                sessionState = xboxSessionState,
+                isFullscreen = isFullscreen,
+                showGamepadOverlay = showGamepadOverlay,
+                onToggleGamepad = onToggleGamepad,
+                onControllerStateChange = onXboxControllerStateChange,
+                onToggleMute = onToggleXboxMute,
+                onReconnect = onReconnectXbox,
+                onToggleFullscreen = onToggleFullscreen
+            )
+            return@Box
+        }
+
+        if (xboxFault && xboxSessionState != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ObsidianBackground)
+                    .padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.TvOff,
+                    contentDescription = strings.offlineLabel,
+                    tint = CrimsonStop,
+                    modifier = Modifier.size(36.dp)
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = xboxSessionState.lastError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                IconButton(
+                    onClick = onReconnectXbox,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(SurfaceCard)
+                        .testTag("xbox_error_reconnect_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = strings.reconnectStream,
+                        tint = EmeraldActive
+                    )
+                }
+            }
             return@Box
         }
 
@@ -317,6 +388,103 @@ private fun NativeChiakiSurfaceViewer(
             showGamepadButton = isLive && onToggleGamepad != null,
             gamepadActive = showGamepadOverlay,
             badgeText = badge,
+            onToggleMute = onToggleMute,
+            onToggleGamepad = onToggleGamepad ?: {},
+            onReconnect = onReconnect,
+            onToggleFullscreen = onToggleFullscreen,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp)
+        )
+    }
+}
+
+@Composable
+private fun NativeXboxWebRtcSurfaceViewer(
+    stationId: String,
+    sessionState: XboxStationStreamState,
+    isFullscreen: Boolean,
+    showGamepadOverlay: Boolean,
+    onToggleGamepad: (() -> Unit)?,
+    onControllerStateChange: (XboxControllerState) -> Unit,
+    onToggleMute: () -> Unit,
+    onReconnect: () -> Unit,
+    onToggleFullscreen: () -> Unit
+) {
+    val isLive = sessionState.state == XboxStreamState.STREAMING
+    var rendererRef by remember { mutableStateOf<org.webrtc.SurfaceViewRenderer?>(null) }
+
+    DisposableEffect(stationId) {
+        onDispose {
+            XboxWebRtcEngine.attachRenderer(stationId, null)
+            runCatching { rendererRef?.release() }
+            rendererRef = null
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { ctx ->
+                org.webrtc.SurfaceViewRenderer(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    init(XboxWebRtcEngine.getEglContext(ctx), null)
+                    setScalingType(org.webrtc.RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                    setEnableHardwareScaler(true)
+                    setMirror(false)
+                    rendererRef = this
+                    XboxWebRtcEngine.attachRenderer(stationId, this)
+                }
+            },
+            update = { renderer ->
+                XboxWebRtcEngine.attachRenderer(stationId, renderer)
+            },
+            onRelease = { renderer ->
+                XboxWebRtcEngine.attachRenderer(stationId, null)
+                runCatching { renderer.release() }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("xbox_webrtc_surface_view")
+        )
+
+        if (!isLive) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(color = EmeraldActive)
+                if (sessionState.statusDetail.isNotBlank()) {
+                    Text(
+                        text = sessionState.statusDetail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+
+        if (showGamepadOverlay && isLive) {
+            XboxGamepadOverlay(
+                onStateChanged = onControllerStateChange,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        StreamOverlayControls(
+            isLive = isLive,
+            isMuted = sessionState.isMuted,
+            isFullscreen = isFullscreen,
+            showMuteButton = true,
+            showGamepadButton = isLive && onToggleGamepad != null,
+            gamepadActive = showGamepadOverlay,
+            badgeText = if (sessionState.inputChannelOpen) "XBOX xHOME" else "XBOX VIDEO",
             onToggleMute = onToggleMute,
             onToggleGamepad = onToggleGamepad ?: {},
             onReconnect = onReconnect,

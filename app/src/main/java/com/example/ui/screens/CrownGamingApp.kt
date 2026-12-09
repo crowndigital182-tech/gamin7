@@ -126,6 +126,11 @@ fun CrownGamingApp(
     val hardwareFeedback by viewModel.hardwareFeedback.collectAsStateWithLifecycle()
     val lanDiagnostics by viewModel.lanDiagnostics.collectAsStateWithLifecycle()
     val nativeSessionStates by viewModel.nativeSessionStates.collectAsStateWithLifecycle()
+    val xboxSessionStates by viewModel.xboxSessionStates.collectAsStateWithLifecycle()
+    val isXboxSignedIn by viewModel.isXboxSignedIn.collectAsStateWithLifecycle()
+    val xboxAuthInProgress by viewModel.xboxAuthInProgress.collectAsStateWithLifecycle()
+    val xboxAuthError by viewModel.xboxAuthError.collectAsStateWithLifecycle()
+    val xboxHomeConsoles by viewModel.xboxHomeConsoles.collectAsStateWithLifecycle()
     val consoleTelemetry by viewModel.consoleTelemetry.collectAsStateWithLifecycle()
     val pairingInProgress by viewModel.pairingInProgress.collectAsStateWithLifecycle()
     val toast by viewModel.toast.collectAsStateWithLifecycle()
@@ -151,6 +156,7 @@ fun CrownGamingApp(
     var checkoutStation by remember { mutableStateOf<GamingStation?>(null) }
     var monitorStationId by remember { mutableStateOf<String?>(null) }
     var pairingStationId by remember { mutableStateOf<String?>(null) }
+    var xboxAuthStationId by remember { mutableStateOf<String?>(null) }
 
     // BackHandler returns from secondary tabs to Postes cleanly
     BackHandler(enabled = currentTab != AppTab.POSTES) {
@@ -402,6 +408,8 @@ fun CrownGamingApp(
                     lanDiagnostics = lanDiagnostics,
                     scanningLan = scanningLan,
                     nativeSessionState = nativeSessionStates[liveStation.id],
+                    xboxSessionState = xboxSessionStates[liveStation.id],
+                    isXboxSignedIn = isXboxSignedIn,
                     hardwareController = viewModel.hardwareController,
                     onPowerOn = { viewModel.powerOnStation(liveStation) },
                     onPowerOff = { viewModel.powerOffStation(liveStation) },
@@ -410,16 +418,27 @@ fun CrownGamingApp(
                     onRefreshTelemetry = { viewModel.refreshStationTelemetry(liveStation) },
                     onScanLan = viewModel::scanLanForConsoles,
                     onOpenPairing = { pairingStationId = liveStation.id },
+                    onOpenXboxAuth = {
+                        xboxAuthStationId = liveStation.id
+                        if (isXboxSignedIn) {
+                            viewModel.refreshXboxHomeConsoles()
+                        }
+                    },
                     onStartNativeStream = { codec -> viewModel.startNativeChiakiStream(liveStation, codec) },
                     onStopNativeStream = { viewModel.stopNativeChiakiStream(liveStation.id) },
                     onToggleNativeMute = { viewModel.toggleNativeAudioMute(liveStation.id) },
                     onSendNativeStandby = { viewModel.sendNativeConsoleStandby(liveStation) },
+                    onStartXboxStream = { viewModel.startXboxStream(liveStation) },
+                    onStopXboxStream = { viewModel.stopXboxStream(liveStation.id) },
+                    onToggleXboxMute = { viewModel.toggleXboxAudioMute(liveStation.id) },
+                    onExecuteQuickMacro = { macro -> viewModel.executeConsoleQuickMacro(liveStation, macro) },
                     onEditNetwork = {
                         monitorStationId = null
                         editingStation = liveStation
                     },
                     onDismiss = {
                         viewModel.stopNativeChiakiStream(liveStation.id)
+                        viewModel.stopXboxStream(liveStation.id)
                         monitorStationId = null
                     }
                 )
@@ -448,6 +467,30 @@ fun CrownGamingApp(
                 )
             } else {
                 pairingStationId = null
+            }
+        }
+
+        xboxAuthStationId?.let { id ->
+            val liveStation = stations.firstOrNull { it.id == id }
+            if (liveStation != null) {
+                XboxAuthAndConsoleDialog(
+                    station = liveStation,
+                    isXboxSignedIn = isXboxSignedIn,
+                    authInProgress = xboxAuthInProgress,
+                    authError = xboxAuthError,
+                    homeConsoles = xboxHomeConsoles,
+                    onAuthCodeCaptured = { code -> viewModel.completeXboxOAuthSignIn(code) },
+                    onRefreshConsoles = { viewModel.refreshXboxHomeConsoles() },
+                    onSelectConsole = { console ->
+                        viewModel.linkXboxConsoleToStation(liveStation, console) { ok ->
+                            if (ok) xboxAuthStationId = null
+                        }
+                    },
+                    onSignOutXbox = { viewModel.signOutXboxAccount() },
+                    onDismiss = { xboxAuthStationId = null }
+                )
+            } else {
+                xboxAuthStationId = null
             }
         }
     }

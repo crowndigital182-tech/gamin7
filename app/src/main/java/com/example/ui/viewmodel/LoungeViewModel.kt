@@ -18,6 +18,7 @@ import com.example.hardware.ChiakiVideoCodec
 import com.example.hardware.ConsoleHardwareController
 import com.example.hardware.ConsoleLiveTelemetry
 import com.example.hardware.ConsolePowerState
+import com.example.hardware.ConsoleQuickMacro
 import com.example.hardware.DiscoveredConsole
 import com.example.hardware.HardwareCommandResult
 import com.example.hardware.LanDiagnosticEntry
@@ -25,6 +26,11 @@ import com.example.hardware.PairingKeyVault
 import com.example.hardware.PingStatus
 import com.example.hardware.StationStreamSessionState
 import com.example.hardware.StoredPairingCredentials
+import com.example.hardware.StoredXboxAuth
+import com.example.hardware.XboxHomeConsole
+import com.example.hardware.XboxStationStreamState
+import com.example.hardware.XboxWebRtcEngine
+import com.example.hardware.XboxXHomeClient
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -99,6 +105,23 @@ class LoungeViewModel(
 
     val nativeSessionStates: StateFlow<Map<String, StationStreamSessionState>> =
         ChiakiNativeBridge.stationStates
+
+    private val xboxClient = XboxXHomeClient()
+
+    val xboxSessionStates: StateFlow<Map<String, XboxStationStreamState>> =
+        XboxWebRtcEngine.stationStates
+
+    private val _isXboxSignedIn = MutableStateFlow(pairingKeyVault.loadXboxAuth() != null)
+    val isXboxSignedIn: StateFlow<Boolean> = _isXboxSignedIn.asStateFlow()
+
+    private val _xboxAuthInProgress = MutableStateFlow(false)
+    val xboxAuthInProgress: StateFlow<Boolean> = _xboxAuthInProgress.asStateFlow()
+
+    private val _xboxAuthError = MutableStateFlow<String?>(null)
+    val xboxAuthError: StateFlow<String?> = _xboxAuthError.asStateFlow()
+
+    private val _xboxHomeConsoles = MutableStateFlow<List<XboxHomeConsole>>(emptyList())
+    val xboxHomeConsoles: StateFlow<List<XboxHomeConsole>> = _xboxHomeConsoles.asStateFlow()
 
     private val _consoleTelemetry = MutableStateFlow<Map<String, ConsoleLiveTelemetry>>(emptyMap())
     val consoleTelemetry: StateFlow<Map<String, ConsoleLiveTelemetry>> = _consoleTelemetry.asStateFlow()
@@ -610,9 +633,212 @@ class LoungeViewModel(
         }
     }
 
+    // --- Xbox OAuth2 & xHome WebRTC Streaming ---
+
+    private suspend fun obtainValidXboxGsToken(): Result<String> {
+        val stored = pairingKeyVault.loadXboxAuth()
+            ?: return Result.failure(IllegalStateException("Sign in with Microsoft account first"))
+        if (stored.hasValidGsToken()) {
+            return Result.success(stored.xHomeGsToken)
+        }
+        if (!stored.canAutoRefresh()) {
+            return Result.failure(IllegalStateException("Xbox session expired; please sign in again"))
+        }
+        val refreshed = xboxClient.authenticateWithRefreshToken(stored.refreshToken)
+            .getOrElse { return Result.failure(it) }
+        pairingKeyVault.saveXboxAuth(refreshed)
+        _isXboxSignedIn.value = true
+        return Result.success(refreshed.xHomeGsToken)
+    }
+
+    fun completeXboxOAuthSignIn(authCode: String) {
+        if (_xboxAuthInProgress.value) return
+        viewModelScope.launch {
+            _xboxAuthInProgress.value = true
+            _xboxAuthError.value = null
+            xboxClient.authenticateWithAuthCode(authCode)
+                .onSuccess { auth: StoredXboxAuth ->
+                    pairingKeyVault.saveXboxAuth(auth)
+                    _isXboxSignedIn.value = true
+                    appendDiagnostics(
+                        listOf(
+                            LanDiagnosticEntry(
+                                timestamp = nowTimeLabel(),
+                                protocol = "XBOX OAUTH2",
+                                ok = true,
+                                detail = "Microsoft OAuth → XBL → XSTS → xHome linked & encrypted"
+                            )
+                        )
+                    )
+                    xboxClient.fetchHomeConsoles(auth.xHomeGsToken)
+                        .onSuccess { consoles -> _xboxHomeConsoles.value = consoles }
+                        .onFailure { err -> _xboxAuthError.value = err.localizedMessage }
+                    showToast(currentStrings().xboxAccountLinkedBadge)
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Microsoft OAuth exchange failed"
+                    _xboxAuthError.value = msg
+                    appendDiagnostics(
+                        listOf(
+                            LanDiagnosticEntry(
+                                timestamp = nowTimeLabel(),
+                                protocol = "XBOX OAUTH2",
+                                ok = false,
+                                detail = msg
+                            )
+                        )
+                    )
+                    showToast(msg, isError = true)
+                }
+            _xboxAuthInProgress.value = false
+        }
+    }
+
+    fun refreshXboxHomeConsoles() {
+        if (_xboxAuthInProgress.value) return
+        viewModelScope.launch {
+            _xboxAuthInProgress.value = true
+            _xboxAuthError.value = null
+            val tokenRes = obtainValidXboxGsToken()
+            tokenRes.onSuccess { gsToken ->
+                xboxClient.fetchHomeConsoles(gsToken)
+                    .onSuccess { consoles ->
+                        _xboxHomeConsoles.value = consoles
+                        appendDiagnostics(
+                            listOf(
+                                LanDiagnosticEntry(
+                                    timestamp = nowTimeLabel(),
+                                    protocol = "XBOX xHOME",
+                                    ok = true,
+                                    detail = "Found ${consoles.size} Xbox Home console(s)"
+                                )
+                            )
+                        )
+                    }
+                    .onFailure { err ->
+                        _xboxAuthError.value = err.localizedMessage ?: "Failed to load Xbox consoles"
+                    }
+            }.onFailure { err ->
+                _xboxAuthError.value = err.localizedMessage
+            }
+            _xboxAuthInProgress.value = false
+        }
+    }
+
+    fun linkXboxConsoleToStation(
+        station: GamingStation,
+        console: XboxHomeConsole,
+        onFinished: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.saveStationXboxLiveId(currentUserId, station.id, console.serverId)
+                .onSuccess {
+                    appendDiagnostics(
+                        listOf(
+                            LanDiagnosticEntry(
+                                timestamp = nowTimeLabel(),
+                                protocol = "XBOX LINK",
+                                ok = true,
+                                detail = "${station.name} → ${console.deviceName} (${console.serverId})"
+                            )
+                        )
+                    )
+                    showToast("${station.name} • ${console.deviceName} ✓")
+                    onFinished(true)
+                }
+                .onFailure { err ->
+                    showToast(err.localizedMessage ?: "Failed to link Xbox console", isError = true)
+                    onFinished(false)
+                }
+        }
+    }
+
+    fun signOutXboxAccount() {
+        XboxWebRtcEngine.stopAllSessions(xboxClient)
+        pairingKeyVault.removeXboxAuth()
+        _isXboxSignedIn.value = false
+        _xboxHomeConsoles.value = emptyList()
+        _xboxAuthError.value = null
+        showToast(currentStrings().xboxSignOutMicrosoft)
+    }
+
+    fun startXboxStream(station: GamingStation) {
+        if (station.xboxLiveId.isBlank()) {
+            showToast(currentStrings().xboxConnectAccountAction, isError = true)
+            return
+        }
+        viewModelScope.launch {
+            val tokenRes = obtainValidXboxGsToken()
+            val gsToken = tokenRes.getOrElse { err ->
+                val msg = err.localizedMessage ?: currentStrings().xboxAccountUnlinkedBadge
+                showToast(msg, isError = true)
+                return@launch
+            }
+            val started = XboxWebRtcEngine.startSession(
+                context = hardwareController.applicationContext,
+                client = xboxClient,
+                stationId = station.id,
+                gsToken = gsToken,
+                serverId = station.xboxLiveId
+            )
+            appendDiagnostics(
+                listOf(
+                    LanDiagnosticEntry(
+                        timestamp = nowTimeLabel(),
+                        protocol = "XBOX WebRTC",
+                        ok = started,
+                        detail = if (started) {
+                            "${station.name} xHome WebRTC stream connected (${station.xboxLiveId})"
+                        } else {
+                            XboxWebRtcEngine.getStationState(station.id).lastError ?: "xHome WebRTC failed"
+                        }
+                    )
+                )
+            )
+            if (!started) {
+                val err = XboxWebRtcEngine.getStationState(station.id).lastError
+                    ?: "Unable to start Xbox WebRTC stream"
+                showToast(err, isError = true)
+            }
+        }
+    }
+
+    fun stopXboxStream(stationId: String) {
+        XboxWebRtcEngine.stopSession(xboxClient, stationId)
+    }
+
+    fun toggleXboxAudioMute(stationId: String) {
+        val currentMuted = XboxWebRtcEngine.getStationState(stationId).isMuted
+        XboxWebRtcEngine.setAudioMuted(stationId, !currentMuted)
+    }
+
+    fun executeConsoleQuickMacro(station: GamingStation, macro: ConsoleQuickMacro) {
+        viewModelScope.launch {
+            val ok = when (station.platformEnum) {
+                ConsolePlatform.XBOX -> XboxWebRtcEngine.executeQuickMacro(xboxClient, station.id, macro)
+                ConsolePlatform.PS5, ConsolePlatform.PS4 -> ChiakiNativeBridge.executeQuickMacro(station.id, macro)
+            }
+            appendDiagnostics(
+                listOf(
+                    LanDiagnosticEntry(
+                        timestamp = nowTimeLabel(),
+                        protocol = "MACRO ${macro.name}",
+                        ok = ok,
+                        detail = if (ok) "${station.name} → ${macro.name} executed" else "${station.name} → start live stream first"
+                    )
+                )
+            )
+            showToast(
+                if (ok) "${station.name} • ${currentStrings().quickMacroSentToast}" else "${station.name} • Start live stream first",
+                isError = !ok
+            )
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         ChiakiNativeBridge.stopAllSessions()
+        XboxWebRtcEngine.stopAllSessions(xboxClient)
     }
 
     // --- Station CRUD ---
@@ -701,6 +927,7 @@ class LoungeViewModel(
 
     fun deleteStation(station: GamingStation) {
         stopNativeChiakiStream(station.id)
+        stopXboxStream(station.id)
         pairingKeyVault.remove(station.id)
         viewModelScope.launch {
             repository.deleteStation(currentUserId, station.id)

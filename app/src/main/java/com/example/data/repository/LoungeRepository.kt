@@ -396,6 +396,29 @@ class LoungeRepository(
         }
     }
 
+    suspend fun saveStationXboxLiveId(
+        userId: String,
+        stationId: String,
+        xboxLiveId: String
+    ): Result<Unit> {
+        val docPath = "users/$userId/stations/$stationId"
+        return try {
+            val uid = requireUserId(userId)
+            require(stationId.isNotBlank()) { "Station ID must not be blank" }
+            val payload = mapOf(
+                "xboxLiveId" to xboxLiveId.trim().take(64),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            stationsCol(uid).document(stationId).update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteStation(userId: String, stationId: String): Result<Unit> {
         val docPath = "users/$userId/stations/$stationId"
         return try {

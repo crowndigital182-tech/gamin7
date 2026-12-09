@@ -157,6 +157,9 @@ class ConsoleHardwareController(
     private val appContext: Context,
     val streamEngine: ConsoleStreamEngine = DefaultConsoleStreamEngine()
 ) {
+    val applicationContext: Context
+        get() = appContext.applicationContext
+
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(4, TimeUnit.SECONDS)

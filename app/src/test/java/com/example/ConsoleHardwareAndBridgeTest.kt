@@ -11,14 +11,21 @@ import com.example.hardware.ChiakiTouchpadSpec
 import com.example.hardware.ConsolePowerState
 import com.example.hardware.DefaultConsoleStreamEngine
 import com.example.hardware.NativeStreamState
+import com.example.hardware.OAuthRedirectResult
 import com.example.hardware.PairingKeyStorage
 import com.example.hardware.PairingKeyVault
 import com.example.hardware.PlayStationDdpParser
 import com.example.hardware.PsnAccountIdCodec
 import com.example.hardware.ScreenStreamKind
 import com.example.hardware.StoredPairingCredentials
+import com.example.hardware.StoredXboxAuth
+import com.example.hardware.XboxButtons
+import com.example.hardware.XboxControllerState
+import com.example.hardware.XboxInputPacketEncoder
 import com.example.hardware.XboxXHomeClient
 import com.example.hardware.normalizedAxisToShort
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -176,8 +183,8 @@ class ConsoleHardwareAndBridgeTest {
     }
 
     @Test
-    fun `xbox xhome client parses real json structures and honestly marks webrtc media unavailable`() {
-        assertFalse(XboxXHomeClient.isWebRtcMediaTransportAvailable)
+    fun `xbox xhome client parses consoles, session state, sdp answer, and ice candidates with webrtc enabled`() {
+        assertTrue(XboxXHomeClient.isWebRtcMediaTransportAvailable)
 
         val consolesJson = """
             {
@@ -200,6 +207,97 @@ class ConsoleHardwareAndBridgeTest {
         val stateJson = """{"state": "ReadyToConnect"}"""
         val state = XboxXHomeClient.parseSessionStateJson(stateJson)
         assertEquals("ReadyToConnect", state.state)
+
+        val sdpJson = """{"exchangeResponse":"{\"sdp\":\"v=0\\r\\no=- 1 1 IN IP4 127.0.0.1\",\"sdpType\":\"answer\",\"status\":\"success\"}"}"""
+        val sdpAnswer = XboxXHomeClient.parseSdpAnswerJson(sdpJson)
+        assertNotNull(sdpAnswer)
+        assertTrue(sdpAnswer!!.sdp.startsWith("v=0"))
+        assertEquals("answer", sdpAnswer.sdpType)
+
+        val iceJson = """{"exchangeResponse":"[{\"candidate\":\"candidate:1 1 udp 2122260223 192.168.1.50 55000 typ host\",\"sdpMid\":\"0\",\"sdpMLineIndex\":0},{\"candidate\":\"a=end-of-candidates\"}]"}"""
+        val iceList = XboxXHomeClient.parseIceCandidatesJson(iceJson)
+        assertEquals(1, iceList.size)
+        assertTrue(iceList[0].candidate.contains("192.168.1.50"))
+        assertEquals("0", iceList[0].sdpMid)
+    }
+
+    @Test
+    fun `xbox oauth host allowlist, csrf state check, and encrypted vault protect credentials`() {
+        assertTrue(XboxXHomeClient.isAllowedMicrosoftAuthUrl("https://login.live.com/oauth20_authorize.srf?client_id=1"))
+        assertTrue(XboxXHomeClient.isAllowedMicrosoftAuthUrl("https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize"))
+        assertFalse(XboxXHomeClient.isAllowedMicrosoftAuthUrl("http://login.live.com/oauth20_authorize.srf"))
+        assertFalse(XboxXHomeClient.isAllowedMicrosoftAuthUrl("javascript:alert(1)"))
+        assertFalse(XboxXHomeClient.isAllowedMicrosoftAuthUrl("file:///etc/passwd"))
+        assertFalse(XboxXHomeClient.isAllowedMicrosoftAuthUrl("https://evil.example.com/login.live.com"))
+
+        val state = "nonce_abc_123"
+        val validRedirect = "https://login.live.com/oauth20_desktop.srf?code=M.R3_BAY.testcode99&state=$state"
+        val extracted = XboxXHomeClient.extractOAuthCodeFromRedirect(validRedirect, state)
+        assertTrue(extracted is OAuthRedirectResult.CodeReceived)
+        assertEquals("M.R3_BAY.testcode99", (extracted as OAuthRedirectResult.CodeReceived).code)
+
+        val badStateRedirect = "https://login.live.com/oauth20_desktop.srf?code=M.R3_BAY.testcode99&state=tampered"
+        assertTrue(XboxXHomeClient.extractOAuthCodeFromRedirect(badStateRedirect, state) is OAuthRedirectResult.Error)
+
+        val memStorage = InMemoryPairingStorage()
+        val vault = PairingKeyVault(memStorage, fallbackKeyBytesForJvmTests = ByteArray(32) { (it + 19).toByte() })
+        val auth = StoredXboxAuth(
+            refreshToken = "M.C107_secret_refresh_token",
+            xHomeGsToken = "eyJ_secret_gs_token",
+            expiresAtEpochMs = System.currentTimeMillis() + 3_600_000L,
+            accountLabel = "lounge-xbox"
+        )
+        assertTrue(vault.saveXboxAuth(auth))
+        val rawBlob = memStorage.data["enc_xbox_oauth_xhome_v1"].orEmpty()
+        assertTrue(rawBlob.isNotBlank())
+        assertFalse(rawBlob.contains(auth.refreshToken))
+        assertFalse(rawBlob.contains(auth.xHomeGsToken))
+
+        val loaded = vault.loadXboxAuth()
+        assertNotNull(loaded)
+        assertEquals(auth.refreshToken, loaded?.refreshToken)
+        assertEquals(auth.xHomeGsToken, loaded?.xHomeGsToken)
+        assertTrue(loaded!!.hasValidGsToken())
+        assertTrue(loaded.canAutoRefresh())
+
+        vault.removeXboxAuth()
+        assertNull(vault.loadXboxAuth())
+    }
+
+    @Test
+    fun `xbox binary input encoder packs little-endian metadata and gamepad reports accurately`() {
+        val meta = XboxInputPacketEncoder.encodeClientMetadata(sequence = 7, timestampMs = 1234.5)
+        assertEquals(15, meta.size)
+        val metaBuf = ByteBuffer.wrap(meta).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(XboxInputPacketEncoder.REPORT_TYPE_CLIENT_METADATA.toShort(), metaBuf.short)
+        assertEquals(7, metaBuf.int)
+        assertEquals(1234.5, metaBuf.double, 0.001)
+        assertEquals(0.toByte(), metaBuf.get())
+
+        val state = XboxControllerState(
+            buttons = XboxButtons.A or XboxButtons.NEXUS or XboxButtons.MENU,
+            leftTrigger = 255,
+            rightTrigger = 128,
+            leftX = 16000,
+            leftY = -12000,
+            rightX = -5000,
+            rightY = 8000
+        )
+        val packet = XboxInputPacketEncoder.encodeGamepadReport(sequence = 42, timestampMs = 9999.0, state = state)
+        assertEquals(34, packet.size)
+        val buf = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(XboxInputPacketEncoder.REPORT_TYPE_GAMEPAD.toShort(), buf.short)
+        assertEquals(42, buf.int)
+        assertEquals(9999.0, buf.double, 0.001)
+        assertEquals(1.toByte(), buf.get()) // gamepadCount
+        assertEquals(0.toByte(), buf.get()) // gamepadIndex
+        assertEquals((XboxButtons.A or XboxButtons.NEXUS or XboxButtons.MENU).toShort(), buf.short)
+        assertEquals(16000.toShort(), buf.short) // leftX
+        assertEquals(12000.toShort(), buf.short) // leftY inverted to Xbox Y-up
+        assertEquals((-5000).toShort(), buf.short) // rightX
+        assertEquals((-8000).toShort(), buf.short) // rightY inverted to Xbox Y-up
+        assertEquals(65535, buf.short.toInt() and 0xFFFF) // LT
+        assertTrue((buf.short.toInt() and 0xFFFF) in 32000..33500) // RT
     }
 
     @Test

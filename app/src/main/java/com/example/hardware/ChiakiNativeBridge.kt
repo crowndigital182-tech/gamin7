@@ -448,6 +448,38 @@ object ChiakiNativeBridge {
         nativeSendStandby(record.handle)
     }
 
+    /**
+     * Executes controlled PlayStation quick-action macros over the active libchiaki session.
+     */
+    suspend fun executeQuickMacro(stationId: String, macro: ConsoleQuickMacro): Boolean = withContext(Dispatchers.IO) {
+        if (!isNativeLibraryLoaded || !sessions.containsKey(stationId)) return@withContext false
+
+        suspend fun pulse(buttonMask: Int, holdMs: Long = 150L, afterMs: Long = 280L) {
+            sendControllerState(stationId, ChiakiControllerState(buttons = buttonMask))
+            kotlinx.coroutines.delay(holdMs)
+            sendControllerState(stationId, ChiakiControllerState())
+            kotlinx.coroutines.delay(afterMs)
+        }
+
+        when (macro) {
+            ConsoleQuickMacro.HOME_BUTTON, ConsoleQuickMacro.SWITCH_GAME -> {
+                pulse(ChiakiButtons.PS, holdMs = 160L, afterMs = 240L)
+                true
+            }
+            ConsoleQuickMacro.CLOSE_CURRENT_GAME -> {
+                // Opens PS Home -> Options on current game -> Close Game -> Confirm
+                pulse(ChiakiButtons.PS, holdMs = 160L, afterMs = 550L)
+                pulse(ChiakiButtons.OPTIONS, holdMs = 150L, afterMs = 450L)
+                pulse(ChiakiButtons.CROSS, holdMs = 150L, afterMs = 380L)
+                pulse(ChiakiButtons.CROSS, holdMs = 150L, afterMs = 200L)
+                true
+            }
+            ConsoleQuickMacro.SLEEP_CONSOLE -> {
+                sendConsoleStandby(stationId)
+            }
+        }
+    }
+
     fun stopNativeSession(stationId: String) {
         val record = sessions.remove(stationId)
         if (record != null) {
