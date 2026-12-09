@@ -86,13 +86,15 @@ jobs:
           test -d "$GITHUB_WORKSPACE/third_party/chiaki-ng/third-party/jerasure"
           echo "Verified streetpea/chiaki-ng and submodules successfully."
 
-      - name: Cross-Compile OpenSSL, Opus, json-c & libcurl for Android NDK
+      - name: Cross-Compile OpenSSL, Opus, json-c, libcurl & libevent for Android NDK
         run: |
           set -euo pipefail
           WORKSPACE="$GITHUB_WORKSPACE"
           TOOLCHAIN="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64"
-          export PATH="$TOOLCHAIN/bin:$PATH"
+          ANDROID_CMAKE_BIN="$ANDROID_HOME/cmake/$CMAKE_VERSION/bin"
+          export PATH="$ANDROID_CMAKE_BIN:$TOOLCHAIN/bin:$PATH"
           export ANDROID_NDK_ROOT
+          echo "Using CMake: $(which cmake) ($(cmake --version | head -n 1))"
 
           rm -rf /tmp/native-deps-src
           mkdir -p /tmp/native-deps-src
@@ -100,6 +102,7 @@ jobs:
           git clone --depth 1 --branch v1.5.2 https://github.com/xiph/opus.git /tmp/native-deps-src/opus
           git clone --depth 1 --branch json-c-0.17-20230812 https://github.com/json-c/json-c.git /tmp/native-deps-src/json-c
           git clone --depth 1 --branch curl-8_10_1 https://github.com/curl/curl.git /tmp/native-deps-src/curl
+          git clone --depth 1 --branch release-2.1.12-stable https://github.com/libevent/libevent.git /tmp/native-deps-src/libevent
 
           # json-c-0.17-20230812 still declares cmake_minimum_required(VERSION 2.8) on line 2 of
           # apps/CMakeLists.txt even though root CMakeLists.txt already uses VERSION 3.9...3.12.
@@ -244,6 +247,24 @@ jobs:
             done
             echo "Verified libcurl 8.10.1 for $ABI (libcurl.a + CURLConfig.cmake present; libcurl.pc supports HTTP, HTTPS, WS, WSS)."
 
+            echo "=== [5/5] Building libevent 2.1.12-stable static libs for $ABI ==="
+            cmake -S /tmp/native-deps-src/libevent -B "/tmp/native-deps-src/libevent-build-$ABI" -G Ninja \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DANDROID_ABI="$ABI" \
+              -DANDROID_PLATFORM=android-24 \
+              -DEVENT__LIBRARY_TYPE=STATIC \
+              -DEVENT__DISABLE_OPENSSL=ON \
+              -DEVENT__DISABLE_BENCHMARK=ON \
+              -DEVENT__DISABLE_TESTS=ON \
+              -DEVENT__DISABLE_SAMPLES=ON \
+              -DEVENT__DISABLE_REGRESS=ON \
+              -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+              -DCMAKE_INSTALL_LIBDIR=lib
+            cmake --build "/tmp/native-deps-src/libevent-build-$ABI" -j"$(nproc)"
+            cmake --install "/tmp/native-deps-src/libevent-build-$ABI"
+            test -f "$PREFIX/lib/libevent_core.a" || test -f "$PREFIX/lib/libevent.a"
+
             echo "Built all static deps for $ABI in $PREFIX/lib:"
             ls -lh "$PREFIX/lib"/*.a
           done
@@ -269,11 +290,36 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x ./gradlew
+          LOG_FILE="$GITHUB_WORKSPACE/gradle-build.log"
+          set +e
           ./gradlew :app:assembleDebug \
             -PenableChiakiNative=true \
             -PchiakiNdkVersion="$NDK_VERSION" \
             -PchiakiAbis="$TARGET_ABIS" \
-            --stacktrace
+            --stacktrace 2>&1 | tee "$LOG_FILE"
+          GRADLE_RC=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$GRADLE_RC" -ne 0 ]; then
+            echo "================================================================="
+            echo "ROOT CAUSE ERROR SUMMARY (extracted from gradle-build.log)"
+            echo "================================================================="
+            {
+              echo "### Gradle / Native Build Failure Summary"
+              echo '```text'
+              grep -nE 'CMake Error|FATAL_ERROR|ld\.lld: error:|undefined symbol|fatal error:|error: |Execution failed for task|\* What went wrong:|Caused by:' "$LOG_FILE" | head -n 60 || true
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            exit "$GRADLE_RC"
+          fi
+
+      - name: Upload Build Error Log on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crown-gaming-build-error-log
+          path: gradle-build.log
+          if-no-files-found: ignore
 
       - name: Strictly Verify libchiaki_jni.so Inside APK, Shared Deps & JNI Symbols
         run: |

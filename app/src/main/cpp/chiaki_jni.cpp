@@ -105,6 +105,15 @@ std::string boundedString(const char (&buf)[N]) {
     return std::string(buf, len);
 }
 
+template <size_t N>
+std::string boundedString(const uint8_t (&buf)[N]) {
+    size_t len = 0;
+    while (len < N && buf[len] != 0) {
+        ++len;
+    }
+    return std::string(reinterpret_cast<const char*>(buf), len);
+}
+
 // SFINAE helpers to remain compatible across chiaki-ng field naming variations (server_mac vs ps4_mac)
 template <typename T, typename = void>
 struct HasServerMac : std::false_type {};
@@ -125,6 +134,11 @@ template <typename T, typename = void>
 struct HasPsnAccountId : std::false_type {};
 template <typename T>
 struct HasPsnAccountId<T, std::void_t<decltype(std::declval<T>().psn_account_id)>> : std::true_type {};
+
+template <typename T, typename = void>
+struct HasPsnOnlineId : std::false_type {};
+template <typename T>
+struct HasPsnOnlineId<T, std::void_t<decltype(std::declval<T>().psn_online_id)>> : std::true_type {};
 
 template <typename HostT>
 std::string extractHostMac(const HostT& host) {
@@ -374,31 +388,37 @@ struct CrownChiakiSessionContext {
     }
 };
 
-// chiaki-ng 5-arg video callback
-bool onVideoSampleNg(uint8_t* buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void* user) {
-    auto* ctx = static_cast<CrownChiakiSessionContext*>(user);
-    if (!ctx || !ctx->running.load()) return true;
-    ctx->pushVideoFrame(buf, buf_size);
-    if (frames_lost > 0 || frame_recovered) {
-        ctx->notifyVideoStats(frames_lost, frame_recovered);
-    }
-    return true;
-}
+// Deduce exact ChiakiVideoSampleCallback signature across chiaki-ng revisions (5-arg or 3-arg, any integer frames_lost type)
+template <typename CbT>
+struct VideoCallbackAdapter;
 
-// Legacy 3-arg video callback fallback
-bool onVideoSampleLegacy(uint8_t* buf, size_t buf_size, void* user) {
-    auto* ctx = static_cast<CrownChiakiSessionContext*>(user);
-    if (!ctx || !ctx->running.load()) return true;
-    ctx->pushVideoFrame(buf, buf_size);
-    return true;
-}
+template <typename BufPtr, typename SizeT, typename FramesLostT, typename RecoveredT>
+struct VideoCallbackAdapter<bool (*)(BufPtr, SizeT, FramesLostT, RecoveredT, void*)> {
+    static bool invoke(BufPtr buf, SizeT buf_size, FramesLostT frames_lost, RecoveredT frame_recovered, void* user) {
+        auto* ctx = static_cast<CrownChiakiSessionContext*>(user);
+        if (!ctx || !ctx->running.load()) return true;
+        ctx->pushVideoFrame(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(buf_size));
+        const int32_t lost = static_cast<int32_t>(frames_lost);
+        const bool recovered = static_cast<bool>(frame_recovered);
+        if (lost > 0 || recovered) {
+            ctx->notifyVideoStats(lost, recovered);
+        }
+        return true;
+    }
+};
+
+template <typename BufPtr, typename SizeT>
+struct VideoCallbackAdapter<bool (*)(BufPtr, SizeT, void*)> {
+    static bool invoke(BufPtr buf, SizeT buf_size, void* user) {
+        auto* ctx = static_cast<CrownChiakiSessionContext*>(user);
+        if (!ctx || !ctx->running.load()) return true;
+        ctx->pushVideoFrame(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(buf_size));
+        return true;
+    }
+};
 
 void bindVideoSampleCallback(ChiakiSession* session, CrownChiakiSessionContext* ctx) {
-    if constexpr (std::is_same_v<ChiakiVideoSampleCallback, bool (*)(uint8_t*, size_t, int32_t, bool, void*)>) {
-        chiaki_session_set_video_sample_cb(session, onVideoSampleNg, ctx);
-    } else {
-        chiaki_session_set_video_sample_cb(session, onVideoSampleLegacy, ctx);
-    }
+    chiaki_session_set_video_sample_cb(session, &VideoCallbackAdapter<ChiakiVideoSampleCallback>::invoke, ctx);
 }
 
 void onAudioSettings(uint32_t channels, uint32_t rate, void* user) {
@@ -475,8 +495,10 @@ Java_com_example_hardware_ChiakiNativeBridge_nativeRegisterConsole(
     info.host = hostIp;
     info.broadcast = false;
     info.pin = static_cast<uint32_t>(jPin);
-    if constexpr (HasPsnAccountId<ChiakiRegistInfo>::value) {
+    if constexpr (HasPsnOnlineId<ChiakiRegistInfo>::value) {
         info.psn_online_id = nullptr;
+    }
+    if constexpr (HasPsnAccountId<ChiakiRegistInfo>::value) {
         std::memcpy(info.psn_account_id, accountBytes, sizeof(accountBytes));
     }
 
@@ -590,7 +612,11 @@ Java_com_example_hardware_ChiakiNativeBridge_nativeStartSession(
     connectInfo.host = hostIp;
     std::memset(connectInfo.regist_key, 0, sizeof(connectInfo.regist_key));
     if (registKeyStr) {
-        std::strncpy(connectInfo.regist_key, registKeyStr, sizeof(connectInfo.regist_key) - 1);
+        const size_t keyLen = std::strlen(registKeyStr);
+        const size_t copyLen = keyLen < (sizeof(connectInfo.regist_key) - 1)
+            ? keyLen
+            : (sizeof(connectInfo.regist_key) - 1);
+        std::memcpy(connectInfo.regist_key, registKeyStr, copyLen);
     }
 
     auto morningBytes = fromHex(rpKeyStr ? rpKeyStr : "");
