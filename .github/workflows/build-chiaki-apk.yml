@@ -290,19 +290,23 @@ jobs:
 
       - name: Restore google-services.json (Optional Secret for Firebase Auth/Firestore)
         env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           set -euo pipefail
           if [ ! -f "$GITHUB_WORKSPACE/app/google-services.json" ]; then
-            if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > "$GITHUB_WORKSPACE/app/google-services.json"
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            elif [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
               printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > "$GITHUB_WORKSPACE/app/google-services.json"
               echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
             else
-              echo "::warning::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON_BASE64 secret or commit app/google-services.json to enable Google Sign-In & Firestore."
+              echo "::warning::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON secret (or GOOGLE_SERVICES_JSON_BASE64 / commit app/google-services.json) to enable Google Sign-In & Firestore."
               {
                 echo "### ⚠️ Missing \`app/google-services.json\`"
                 echo "This APK compiled cleanly, but Firebase Auth and Firestore require \`app/google-services.json\`."
-                echo "Add your \`app/google-services.json\` as a Base64 GitHub Actions Secret named \`GOOGLE_SERVICES_JSON_BASE64\` (or place \`app/google-services.json\` in the repo) and re-run this workflow."
+                echo "Copy the contents of \`app/google-services.json\` into a GitHub Actions Secret named \`GOOGLE_SERVICES_JSON\` (or Base64 in \`GOOGLE_SERVICES_JSON_BASE64\`) and re-run this workflow."
               } >> "$GITHUB_STEP_SUMMARY"
             fi
           else
