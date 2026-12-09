@@ -135,18 +135,20 @@ jobs:
 
             if [ "$ABI" = "arm64-v8a" ]; then
               OPENSSL_TARGET="android-arm64"
+              OPENSSL_EXTRA_FLAGS="-fPIC"
             elif [ "$ABI" = "armeabi-v7a" ]; then
               OPENSSL_TARGET="android-arm"
+              OPENSSL_EXTRA_FLAGS="-fPIC no-asm"
             else
               echo "Unsupported ABI: $ABI"
               exit 1
             fi
 
-            echo "=== [1/4] Building OpenSSL 3.3.2 static libs for $ABI ==="
+            echo "=== [1/4] Building OpenSSL 3.3.2 static libs for $ABI ($OPENSSL_TARGET $OPENSSL_EXTRA_FLAGS) ==="
             (
               cd /tmp/native-deps-src/openssl
               make distclean > /dev/null 2>&1 || true
-              ./Configure "$OPENSSL_TARGET" -D__ANDROID_API__=24 no-shared no-tests \
+              ./Configure "$OPENSSL_TARGET" -D__ANDROID_API__=24 $OPENSSL_EXTRA_FLAGS no-shared no-tests \
                 --prefix="$PREFIX" --libdir=lib
               make -j"$(nproc)" build_libs
               make install_dev
@@ -284,6 +286,22 @@ jobs:
                 -dname "CN=Android Debug,O=Android,C=US"
               echo "Generated fresh debug.keystore"
             fi
+          fi
+
+      - name: Restore google-services.json (Optional Secret for Firebase Auth/Firestore)
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "$GITHUB_WORKSPACE/app/google-services.json" ]; then
+            if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > "$GITHUB_WORKSPACE/app/google-services.json"
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+            else
+              echo "::warning::app/google-services.json is not present in the repository or secrets. The APK will still compile, but Google Sign-In and Firestore require app/google-services.json at runtime."
+            fi
+          else
+            echo "Found app/google-services.json in repository."
           fi
 
       - name: Build Debug APK with Real libchiaki_jni.so

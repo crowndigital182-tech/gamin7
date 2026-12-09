@@ -104,6 +104,7 @@ endif()
 
 add_library(chiaki_jni SHARED chiaki_jni.cpp)
 target_compile_definitions(chiaki_jni PRIVATE CROWN_HAS_LIBCHIAKI=1)
+target_link_options(chiaki_jni PRIVATE "-Wl,-Bsymbolic" "-Wl,--exclude-libs,ALL")
 
 find_library(ANDROID_LOG_LIB log REQUIRED)
 find_library(ANDROID_LIB android REQUIRED)
