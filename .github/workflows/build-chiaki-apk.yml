@@ -298,7 +298,12 @@ jobs:
               printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > "$GITHUB_WORKSPACE/app/google-services.json"
               echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
             else
-              echo "::warning::app/google-services.json is not present in the repository or secrets. The APK will still compile, but Google Sign-In and Firestore require app/google-services.json at runtime."
+              echo "::warning::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON_BASE64 secret or commit app/google-services.json to enable Google Sign-In & Firestore."
+              {
+                echo "### ⚠️ Missing \`app/google-services.json\`"
+                echo "This APK compiled cleanly, but Firebase Auth and Firestore require \`app/google-services.json\`."
+                echo "Add your \`app/google-services.json\` as a Base64 GitHub Actions Secret named \`GOOGLE_SERVICES_JSON_BASE64\` (or place \`app/google-services.json\` in the repo) and re-run this workflow."
+              } >> "$GITHUB_STEP_SUMMARY"
             fi
           else
             echo "Found app/google-services.json in repository."

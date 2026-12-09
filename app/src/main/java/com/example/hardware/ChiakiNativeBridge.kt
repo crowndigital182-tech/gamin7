@@ -150,6 +150,7 @@ object ChiakiNativeBridge {
     const val MAX_CONCURRENT_SESSIONS = 2
 
     val isNativeLibraryLoaded: Boolean
+    val nativeLoadError: String?
 
     private val sessions = ConcurrentHashMap<String, ActiveNativeSessionRecord>()
     private val generationCounter = java.util.concurrent.atomic.AtomicLong(0L)
@@ -207,14 +208,17 @@ object ChiakiNativeBridge {
     }
 
     init {
+        var loadErr: String? = null
         isNativeLibraryLoaded = try {
             System.loadLibrary(LIB_NAME)
             safeLog(false, "Loaded native $LIB_NAME (libchiaki) successfully")
             true
-        } catch (e: UnsatisfiedLinkError) {
-            safeLog(false, "Native $LIB_NAME not bundled in this APK: ${e.message}")
+        } catch (e: Throwable) {
+            loadErr = "${e::class.java.simpleName}: ${e.message}"
+            safeLog(true, "Native $LIB_NAME failed to load: $loadErr")
             false
         }
+        nativeLoadError = loadErr
     }
 
     /**
