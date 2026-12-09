@@ -281,7 +281,7 @@ jobs:
               base64 -d "$GITHUB_WORKSPACE/debug.keystore.base64" > "$GITHUB_WORKSPACE/debug.keystore"
               echo "Decoded debug.keystore from debug.keystore.base64"
             elif [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
-              printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/debug.keystore"
+              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$GITHUB_WORKSPACE/debug.keystore"
               echo "Decoded debug.keystore from DEBUG_KEYSTORE_BASE64 secret"
             else
               keytool -genkeypair -v \
@@ -289,7 +289,7 @@ jobs:
                 -storepass android -alias androiddebugkey -keypass android \
                 -keyalg RSA -keysize 2048 -validity 10000 \
                 -dname "CN=Android Debug,O=Android,C=US"
-              echo "::warning::Generated fresh debug.keystore (SHA-1 will differ from AI Studio debug.keystore; browser Google OAuth fallback will still work)."
+              echo "::warning::Generated fresh debug.keystore (SHA-1 will differ from AI Studio debug.keystore)."
             fi
           fi
           keytool -list -v -keystore "$GITHUB_WORKSPACE/debug.keystore" -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:' || true
@@ -305,7 +305,7 @@ jobs:
               printf '%s' "$GOOGLE_SERVICES_JSON" > "$GITHUB_WORKSPACE/app/google-services.json"
               echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
             elif [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
-              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > "$GITHUB_WORKSPACE/app/google-services.json"
+              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > "$GITHUB_WORKSPACE/app/google-services.json"
               echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
             else
               echo "::warning::app/google-services.json is missing. Add GOOGLE_SERVICES_JSON secret (or GOOGLE_SERVICES_JSON_BASE64 / commit app/google-services.json) to enable Google Sign-In & Firestore."
