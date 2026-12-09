@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.core.firebase.attemptAutoSignIn
+import com.example.core.firebase.onGoogleBrowserSignInClicked
 import com.example.core.firebase.onGoogleSignInClicked
 import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.LocalAppStrings
@@ -268,6 +270,58 @@ fun AuthScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            errorMessage = null
+                            isLoading = true
+                            onGoogleBrowserSignInClicked(
+                                context = context,
+                                onAuthSuccess = {
+                                    isLoading = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    isLoading = false
+                                    errorMessage = msg
+                                },
+                                scope = scope,
+                                onAuthCancelled = {
+                                    isLoading = false
+                                }
+                            )
+                        },
+                        enabled = !isLoading && !isCheckingAuto,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, SurfaceBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = ObsidianElevated.copy(alpha = 0.7f),
+                            contentColor = TextPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("google_browser_sign_in_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Public,
+                            contentDescription = null,
+                            tint = NeonViolet,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (language == AppLanguage.FRENCH) {
+                                "Connexion Google via navigateur"
+                            } else {
+                                "تسجيل الدخول بـ Google عبر المتصفح"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
 
                     if (!errorMessage.isNullOrBlank()) {

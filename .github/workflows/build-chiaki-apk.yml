@@ -272,21 +272,27 @@ jobs:
           done
 
       - name: Restore Debug Keystore for debugConfig Signing
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           if [ ! -f "$GITHUB_WORKSPACE/debug.keystore" ]; then
             if [ -f "$GITHUB_WORKSPACE/debug.keystore.base64" ]; then
               base64 -d "$GITHUB_WORKSPACE/debug.keystore.base64" > "$GITHUB_WORKSPACE/debug.keystore"
               echo "Decoded debug.keystore from debug.keystore.base64"
+            elif [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+              printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/debug.keystore"
+              echo "Decoded debug.keystore from DEBUG_KEYSTORE_BASE64 secret"
             else
               keytool -genkeypair -v \
                 -keystore "$GITHUB_WORKSPACE/debug.keystore" \
                 -storepass android -alias androiddebugkey -keypass android \
                 -keyalg RSA -keysize 2048 -validity 10000 \
                 -dname "CN=Android Debug,O=Android,C=US"
-              echo "Generated fresh debug.keystore"
+              echo "::warning::Generated fresh debug.keystore (SHA-1 will differ from AI Studio debug.keystore; browser Google OAuth fallback will still work)."
             fi
           fi
+          keytool -list -v -keystore "$GITHUB_WORKSPACE/debug.keystore" -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:' || true
 
       - name: Restore google-services.json (Optional Secret for Firebase Auth/Firestore)
         env:
