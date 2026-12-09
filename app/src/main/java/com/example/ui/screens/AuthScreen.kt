@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Language
@@ -74,12 +76,17 @@ import com.example.ui.theme.TextSecondary
 fun AuthScreen(
     language: AppLanguage,
     onToggleLanguage: () -> Unit,
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    onClose: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val strings = LocalAppStrings.current
     val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    if (onClose != null) {
+        BackHandler(onBack = onClose)
+    }
 
     var isLoading by remember { mutableStateOf(false) }
     var isCheckingAuto by remember { mutableStateOf(true) }
@@ -115,6 +122,29 @@ fun AuthScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        if (onClose != null) {
+            OutlinedButton(
+                onClick = onClose,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, SurfaceBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = SurfaceCard.copy(alpha = 0.8f),
+                    contentColor = TextPrimary
+                ),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(16.dp)
+                    .testTag("auth_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    modifier = Modifier.size(18.dp),
+                    tint = TextPrimary
+                )
+            }
+        }
+
         // Top language switcher
         OutlinedButton(
             onClick = onToggleLanguage,

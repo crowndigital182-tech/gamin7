@@ -31,7 +31,7 @@ import kotlinx.coroutines.tasks.await
 class LoungeRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
-) {
+) : LoungeDataSource {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
@@ -54,7 +54,7 @@ class LoungeRepository(
 
     // --- Real-time Observers ---
 
-    fun observeProfile(userId: String): Flow<VenueProfile?> = flow {
+    override fun observeProfile(userId: String): Flow<VenueProfile?> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid"
         emitAll(
@@ -81,7 +81,7 @@ class LoungeRepository(
         )
     }
 
-    fun observeStations(userId: String): Flow<List<GamingStation>> = flow {
+    override fun observeStations(userId: String): Flow<List<GamingStation>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/stations"
         emitAll(
@@ -108,7 +108,7 @@ class LoungeRepository(
         )
     }
 
-    fun observeBarItems(userId: String): Flow<List<BarItem>> = flow {
+    override fun observeBarItems(userId: String): Flow<List<BarItem>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/barItems"
         emitAll(
@@ -134,7 +134,7 @@ class LoungeRepository(
         )
     }
 
-    fun observeSessions(userId: String): Flow<List<SessionRecord>> = flow {
+    override fun observeSessions(userId: String): Flow<List<SessionRecord>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/sessions"
         emitAll(
@@ -164,7 +164,7 @@ class LoungeRepository(
 
     // --- Profile Bootstrap & Update ---
 
-    suspend fun ensureVenueProfile(userId: String): Result<Unit> {
+    override suspend fun ensureVenueProfile(userId: String): Result<Unit> {
         val path = "users/$userId"
         return try {
             val uid = requireUserId(userId)
@@ -195,7 +195,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun updateVenueProfile(
+    override suspend fun updateVenueProfile(
         userId: String,
         venueName: String,
         language: String,
@@ -233,7 +233,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun updateLanguage(userId: String, language: String): Result<Unit> {
+    override suspend fun updateLanguage(userId: String, language: String): Result<Unit> {
         val path = "users/$userId"
         return try {
             val uid = requireUserId(userId)
@@ -255,7 +255,7 @@ class LoungeRepository(
 
     // --- Station CRUD ---
 
-    suspend fun addStation(
+    override suspend fun addStation(
         userId: String,
         name: String,
         label: String,
@@ -265,8 +265,8 @@ class LoungeRepository(
         macAddress: String,
         xboxLiveId: String,
         psnCredential: String,
-        psnAccountId: String = "",
-        rpKey: String = "",
+        psnAccountId: String,
+        rpKey: String,
         powerOnUrl: String,
         powerOffUrl: String,
         streamUrl: String,
@@ -316,7 +316,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun updateStationConfig(
+    override suspend fun updateStationConfig(
         userId: String,
         stationId: String,
         name: String,
@@ -327,8 +327,8 @@ class LoungeRepository(
         macAddress: String,
         xboxLiveId: String,
         psnCredential: String,
-        psnAccountId: String = "",
-        rpKey: String = "",
+        psnAccountId: String,
+        rpKey: String,
         powerOnUrl: String,
         powerOffUrl: String,
         streamUrl: String
@@ -365,7 +365,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun saveStationPairingKeys(
+    override suspend fun saveStationPairingKeys(
         userId: String,
         stationId: String,
         psnAccountId: String,
@@ -396,7 +396,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun saveStationXboxLiveId(
+    override suspend fun saveStationXboxLiveId(
         userId: String,
         stationId: String,
         xboxLiveId: String
@@ -419,7 +419,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun deleteStation(userId: String, stationId: String): Result<Unit> {
+    override suspend fun deleteStation(userId: String, stationId: String): Result<Unit> {
         val docPath = "users/$userId/stations/$stationId"
         return try {
             val uid = requireUserId(userId)
@@ -436,7 +436,7 @@ class LoungeRepository(
 
     // --- Session Lifecycle ---
 
-    suspend fun startSession(
+    override suspend fun startSession(
         userId: String,
         stationId: String,
         gameName: String,
@@ -468,7 +468,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun pauseSession(
+    override suspend fun pauseSession(
         userId: String,
         stationId: String,
         pauseEpochMs: Long
@@ -491,7 +491,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun resumeSession(
+    override suspend fun resumeSession(
         userId: String,
         station: GamingStation,
         nowEpochMs: Long
@@ -519,7 +519,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun transferSession(
+    override suspend fun transferSession(
         userId: String,
         fromStation: GamingStation,
         toStationId: String
@@ -569,7 +569,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun addBarOrderToStation(
+    override suspend fun addBarOrderToStation(
         userId: String,
         station: GamingStation,
         item: BarItem,
@@ -626,7 +626,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun finishSessionAndRecord(
+    override suspend fun finishSessionAndRecord(
         userId: String,
         station: GamingStation,
         durationMinutes: Long,
@@ -684,7 +684,7 @@ class LoungeRepository(
 
     // --- Bar Inventory CRUD ---
 
-    suspend fun addBarItem(
+    override suspend fun addBarItem(
         userId: String,
         nameAr: String,
         nameFr: String,
@@ -721,7 +721,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun updateBarStock(userId: String, itemId: String, newQuantity: Long): Result<Unit> {
+    override suspend fun updateBarStock(userId: String, itemId: String, newQuantity: Long): Result<Unit> {
         val docPath = "users/$userId/barItems/$itemId"
         return try {
             val uid = requireUserId(userId)
@@ -740,7 +740,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun deleteBarItem(userId: String, itemId: String): Result<Unit> {
+    override suspend fun deleteBarItem(userId: String, itemId: String): Result<Unit> {
         val docPath = "users/$userId/barItems/$itemId"
         return try {
             val uid = requireUserId(userId)
@@ -754,7 +754,7 @@ class LoungeRepository(
         }
     }
 
-    suspend fun deleteSessionRecord(userId: String, sessionId: String): Result<Unit> {
+    override suspend fun deleteSessionRecord(userId: String, sessionId: String): Result<Unit> {
         val docPath = "users/$userId/sessions/$sessionId"
         return try {
             val uid = requireUserId(userId)

@@ -682,6 +682,9 @@ fun ReportsScreen(
 fun AdminSettingsScreen(
     profile: VenueProfile,
     userEmail: String?,
+    isCloudMode: Boolean = false,
+    canUseCloudSync: Boolean = false,
+    onOpenCloudSignIn: () -> Unit = {},
     onSaveProfile: (
         venueName: String,
         language: String,
@@ -926,7 +929,8 @@ fun AdminSettingsScreen(
             Text(strings.save, fontWeight = FontWeight.Bold)
         }
 
-        // Account & Sign Out
+        // Storage Mode & Optional Cloud Account
+        val isFrench = profile.language == "fr"
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = SurfaceCard,
@@ -943,19 +947,38 @@ fun AdminSettingsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(strings.accountSection, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                     Text(
-                        text = userEmail ?: "Google Account",
+                        text = if (isCloudMode) {
+                            userEmail ?: "Google Account"
+                        } else if (isFrench) {
+                            "Mode local sur l'appareil (sans connexion)"
+                        } else {
+                            "الوضع المحلي على الجهاز (بدون تسجيل دخول)"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
+                        color = if (isCloudMode) TextSecondary else EmeraldActive
                     )
                 }
-                OutlinedButton(
-                    onClick = onSignOut,
-                    border = BorderStroke(1.dp, CrimsonStop),
-                    modifier = Modifier.testTag("sign_out_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = CrimsonStop)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(strings.signOutLabel, color = CrimsonStop)
+                if (isCloudMode) {
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        border = BorderStroke(1.dp, CrimsonStop),
+                        modifier = Modifier.testTag("sign_out_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = CrimsonStop)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.signOutLabel, color = CrimsonStop)
+                    }
+                } else if (canUseCloudSync) {
+                    OutlinedButton(
+                        onClick = onOpenCloudSignIn,
+                        border = BorderStroke(1.dp, NeonViolet),
+                        modifier = Modifier.testTag("optional_cloud_sign_in_button")
+                    ) {
+                        Text(
+                            text = if (isFrench) "Sync Cloud" else "مزامنة سحابية",
+                            color = NeonViolet
+                        )
+                    }
                 }
             }
         }

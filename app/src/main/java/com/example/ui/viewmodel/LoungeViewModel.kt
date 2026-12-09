@@ -12,7 +12,7 @@ import com.example.core.model.GamingStation
 import com.example.core.model.SessionRecord
 import com.example.core.model.StationStatus
 import com.example.core.model.VenueProfile
-import com.example.data.repository.LoungeRepository
+import com.example.data.repository.LoungeDataSource
 import com.example.hardware.ChiakiNativeBridge
 import com.example.hardware.ChiakiVideoCodec
 import com.example.hardware.ConsoleHardwareController
@@ -64,7 +64,7 @@ data class BannerToast(
 )
 
 class LoungeViewModel(
-    private val repository: LoungeRepository,
+    private val repository: LoungeDataSource,
     val hardwareController: ConsoleHardwareController,
     private val pairingKeyVault: PairingKeyVault,
     val currentUserId: String

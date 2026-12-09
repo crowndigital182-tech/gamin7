@@ -66,6 +66,8 @@ import com.example.core.i18n.FrenchStrings
 import com.example.core.i18n.LocalAppStrings
 import com.example.core.model.GamingStation
 import com.example.core.model.VenueProfile
+import com.example.data.repository.LocalLoungeRepository
+import com.example.data.repository.LoungeDataSource
 import com.example.data.repository.LoungeRepository
 import com.example.hardware.ConsoleHardwareController
 import com.example.hardware.PairingKeyVault
@@ -89,20 +91,28 @@ enum class AppTab {
 fun CrownGamingApp(
     currentUserId: String,
     userEmail: String?,
+    isCloudMode: Boolean = false,
+    canUseCloudSync: Boolean = false,
+    onOpenCloudSignIn: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
-    // Parameterized ViewModel keyed by currentUserId so account switches dispose listeners cleanly
+    // Parameterized ViewModel keyed by currentUserId + storage mode so switches dispose cleanly
     val viewModel: LoungeViewModel = viewModel(
-        key = currentUserId,
+        key = "${currentUserId}_${if (isCloudMode) "cloud" else "local"}",
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
+                val dataSource: LoungeDataSource = if (isCloudMode) {
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    val db = FirebaseFirestore.getInstance(databaseId)
+                    LoungeRepository(db)
+                } else {
+                    LocalLoungeRepository(app.applicationContext)
+                }
                 LoungeViewModel(
-                    repository = LoungeRepository(db),
+                    repository = dataSource,
                     hardwareController = ConsoleHardwareController(app.applicationContext),
                     pairingKeyVault = PairingKeyVault(app.applicationContext),
                     currentUserId = currentUserId
@@ -238,6 +248,9 @@ fun CrownGamingApp(
                     AppTab.ADMIN -> AdminSettingsScreen(
                         profile = profile,
                         userEmail = userEmail,
+                        isCloudMode = isCloudMode,
+                        canUseCloudSync = canUseCloudSync,
+                        onOpenCloudSignIn = onOpenCloudSignIn,
                         onSaveProfile = viewModel::saveVenueProfile,
                         onBuildExportJson = viewModel::buildCrossPlatformConfigJson,
                         onCopyNotified = { msg -> viewModel.showToast(msg) },
