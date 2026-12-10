@@ -1,0 +1,925 @@
+```html
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Crown Gaming — Postes de jeu</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      background-color: #050308;
+      color: #ffffff;
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+    }
+
+    /* 1. Mobile Viewport Container */
+    .app-viewport {
+      width: 100%;
+      max-width: 412px;
+      min-height: 100vh;
+      background-color: #0b0714;
+      background-image: radial-gradient(circle at 50% 0%, rgba(139, 92, 246, 0.22), transparent 45%);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+    }
+
+    @media (min-width: 450px) {
+      body {
+        padding: 16px 0;
+        align-items: center;
+      }
+      .app-viewport {
+        min-height: 860px;
+        height: 860px;
+        max-height: 96vh;
+        border-radius: 34px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        box-shadow: 0 28px 80px rgba(0, 0, 0, 0.85);
+        overflow: hidden;
+      }
+    }
+
+    /* Hide Scrollbars */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* 5. Filter Pills */
+    .filter-pill {
+      height: 38px;
+      padding: 0 18px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #171226;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: #a49eb8;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+    }
+    .filter-pill.active {
+      background: rgba(124, 58, 237, 0.35);
+      border: 1.5px solid #9333ea;
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    /* 7. POST 1 CARD — Exact Stadium Aesthetic & Proportions */
+    .post-card {
+      margin: 0 16px;
+      border-radius: 24px;
+      border: 1.5px solid rgba(255, 255, 255, 0.24);
+      position: relative;
+      overflow: hidden;
+      background:
+        linear-gradient(180deg, rgba(12, 10, 18, 0.55) 0%, rgba(12, 10, 18, 0.68) 48%, rgba(10, 8, 15, 0.88) 100%),
+        radial-gradient(ellipse at 54% 64%, rgba(234, 179, 8, 0.24) 0%, transparent 46%),
+        radial-gradient(circle at 20% 20%, rgba(56, 189, 248, 0.16) 0%, transparent 42%),
+        radial-gradient(circle at 82% 26%, rgba(147, 51, 234, 0.2) 0%, transparent 48%),
+        linear-gradient(160deg, #272235 0%, #1a1626 45%, #0e0b16 100%);
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.5);
+    }
+
+    /* Subtle Stadium Crowd Bokeh Overlay */
+    .post-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        radial-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1px),
+        radial-gradient(rgba(250, 204, 21, 0.08) 1px, transparent 1px);
+      background-size: 20px 20px, 32px 32px;
+      background-position: 0 0, 10px 10px;
+      mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0.15) 75%, transparent);
+      -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0.15) 75%, transparent);
+      pointer-events: none;
+    }
+
+    /* Giant Subtle FC27 Watermark */
+    .fc-watermark {
+      position: absolute;
+      top: -8px;
+      right: -4px;
+      font-size: 94px;
+      font-weight: 800;
+      font-style: italic;
+      letter-spacing: -0.06em;
+      line-height: 0.92;
+      color: rgba(255, 255, 255, 0.085);
+      pointer-events: none;
+      user-select: none;
+      z-index: 1;
+    }
+
+    /* Exact 52px x 52px Squircle Action Buttons */
+    .squircle-btn {
+      width: 52px;
+      height: 52px;
+      border-radius: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 0.15s ease;
+    }
+    .squircle-btn:active {
+      transform: scale(0.92);
+    }
+
+    /* 8. Hidden Expandable Drawer (Zero height impact when collapsed) */
+    .drawer-wrapper {
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      transition: grid-template-rows 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+    }
+    .post-card.expanded .drawer-wrapper {
+      grid-template-rows: 1fr;
+      opacity: 1;
+    }
+    .drawer-inner {
+      overflow: hidden;
+    }
+
+    /* 9. Bottom Sheet Transitions */
+    .sheet-backdrop {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.26s ease;
+    }
+    .sheet-content {
+      transform: translateY(100%);
+      transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .sheet-open .sheet-backdrop {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .sheet-open .sheet-content {
+      transform: translateY(0);
+    }
+
+    /* Collapsible LAN Test Lab */
+    .lan-collapse {
+      display: grid;
+      grid-template-rows: 1fr;
+      transition: grid-template-rows 0.26s ease;
+    }
+    .lan-collapse.collapsed {
+      grid-template-rows: 0fr;
+    }
+    .lan-collapse > div {
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="app-viewport">
+    <!-- =================================================================== -->
+    <!-- 2. TOP HEADER BAR (padding: 14px 16px 8px)                          -->
+    <!-- =================================================================== -->
+    <header style="padding: 14px 16px 8px;" class="flex items-center justify-between shrink-0 z-20">
+      <!-- Left: 44x44 Circular Dark Glass Button -->
+      <button
+        onclick="showToast('success', 'Retour à l\'accueil Crown Gaming.')"
+        style="width: 44px; height: 44px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08);"
+        class="rounded-full flex items-center justify-center text-white active:scale-95 transition-transform"
+        aria-label="Retour"
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M19 12H5"/><path d="m12 19-7-7 7-7"/>
+        </svg>
+      </button>
+
+      <!-- Center: Stylized CROWN GAMING Logo (~36px height) -->
+      <div class="flex items-center justify-center select-none" style="height: 36px;">
+        <svg width="96" height="36" viewBox="0 0 120 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M48 12L52 5L57 9.5L60 3.5L63 9.5L68 5L72 12H48Z" fill="#E2E8F0" stroke="#94A3B8" stroke-width="0.8" stroke-linejoin="round"/>
+          <text x="60" y="27" text-anchor="middle" fill="#FFFFFF" font-family="Inter, sans-serif" font-weight="800" font-size="16.5" letter-spacing="1">CROWN</text>
+          <text x="60" y="38.5" text-anchor="middle" fill="#93C5FD" font-family="Inter, sans-serif" font-weight="700" font-size="8.5" letter-spacing="2.8">GAMING</text>
+        </svg>
+      </div>
+
+      <!-- Right: 46x46 Circular Bright Purple Button -->
+      <button
+        onclick="showToast('success', 'Nouveau poste de jeu prêt à être configuré.')"
+        style="width: 46px; height: 46px; background: #9333ea; box-shadow: 0 0 18px rgba(147,51,234,0.45); color: #0b0714;"
+        class="rounded-full flex items-center justify-center active:scale-95 transition-transform"
+        aria-label="Ajouter un poste"
+      >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+          <path d="M12 5v14"/><path d="M5 12h14"/>
+        </svg>
+      </button>
+    </header>
+
+    <!-- =================================================================== -->
+    <!-- SCROLLABLE MAIN CONTENT                                             -->
+    <!-- =================================================================== -->
+    <main class="flex-1 overflow-y-auto no-scrollbar pb-[132px]">
+
+      <!-- 3. Title & Subtitle (padding: 6px 16px 14px) -->
+      <section style="padding: 6px 16px 14px;">
+        <h1 style="font-size: 28px; font-weight: 800; color: #ffffff; letter-spacing: -0.4px; line-height: 1.15; margin: 0;">
+          Postes de jeu
+        </h1>
+        <p style="font-size: 14px; color: #8c85a1; margin: 2px 0 0 0;">
+          Trial Venue
+        </p>
+      </section>
+
+      <!-- 4. Search Input (margin: 0 16px 14px) -->
+      <section style="margin: 0 16px 14px;" class="relative">
+        <span style="left: 16px; color: #8c85a1;" class="absolute top-1/2 -translate-y-1/2 pointer-events-none flex items-center">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+        </span>
+        <input
+          type="text"
+          placeholder="Rechercher un poste, jeu ou client..."
+          style="height: 50px; border-radius: 15px; background: #161124; border: 1px solid rgba(255,255,255,0.09); padding: 0 16px 0 44px; font-size: 14.5px;"
+          class="w-full text-white placeholder-[#8c85a1] focus:outline-none focus:border-[#9333ea]/70 transition-colors"
+        />
+      </section>
+
+      <!-- 5. Filter Pills Row (padding: 0 16px 18px) -->
+      <section id="filterRow" style="padding: 0 16px 18px; gap: 10px;" class="flex items-center overflow-x-auto no-scrollbar">
+        <button onclick="selectFilter(this)" class="filter-pill active">
+          <svg class="pill-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"/>
+          </svg>
+          <span>Tous</span>
+        </button>
+        <button onclick="selectFilter(this)" class="filter-pill"><span>Disponibles</span></button>
+        <button onclick="selectFilter(this)" class="filter-pill"><span>En cours</span></button>
+        <button onclick="selectFilter(this)" class="filter-pill"><span>En pause</span></button>
+        <button onclick="selectFilter(this)" class="filter-pill"><span>À payer</span></button>
+      </section>
+
+      <!-- 6. List Meta Row (padding: 0 16px 14px) -->
+      <section style="padding: 0 16px 14px;" class="flex items-center justify-between">
+        <span style="font-size: 13.5px; color: #8c85a1;">1 / 1 poste</span>
+        <div class="flex items-center" style="gap: 22px;">
+          <button style="color: #a855f7;" class="flex items-center justify-center active:scale-95 transition-transform" aria-label="Vue grille">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="3" y="3" width="8" height="8" rx="2"/>
+              <rect x="13" y="3" width="8" height="8" rx="2"/>
+              <rect x="3" y="13" width="8" height="8" rx="2"/>
+              <rect x="13" y="13" width="8" height="8" rx="2"/>
+            </svg>
+          </button>
+          <button
+            onclick="showToast('success', 'Session démarrée avec succès sur POST 1 !')"
+            style="color: #9333ea; font-size: 14.5px; font-weight: 600;"
+            class="flex items-center gap-1.5 active:scale-95 transition-transform"
+          >
+            <span>+ Démarrer</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- ================================================================= -->
+      <!-- 7. POST 1 CARD (Exact Dimensions & Vertical Rhythm)               -->
+      <!-- ================================================================= -->
+      <article id="postCard" class="post-card">
+        <div class="fc-watermark">FC27</div>
+
+        <div class="relative z-10" style="padding: 16px 16px 14px 16px;">
+          <!-- Row 1: Card Header -->
+          <div class="flex items-center justify-between">
+            <div class="flex items-center" style="gap: 12px;">
+              <div
+                style="width: 40px; height: 40px; border-radius: 12px; background: rgba(20,16,32,0.7); border: 1px solid rgba(255,255,255,0.12); color: #a855f7;"
+                class="flex items-center justify-center shrink-0 backdrop-blur-md"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M6 9h2v2h2v2H8v2H6v-2H4v-2h2V9zm9.5 1a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm3 2a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM6.5 6h11A4.5 4.5 0 0 1 22 10.5v3.2a4.3 4.3 0 0 1-7.4 3L13 15h-2l-1.6 1.7A4.3 4.3 0 0 1 2 13.7v-3.2A4.5 4.5 0 0 1 6.5 6z"/>
+                </svg>
+              </div>
+              <div>
+                <div style="font-size: 18px; font-weight: 800; color: #ffffff; line-height: 1.15;">POST 1</div>
+                <div style="font-size: 12.5px; color: rgba(255,255,255,0.55); margin-top: 2px;">PS5 · Poste 1</div>
+              </div>
+            </div>
+
+            <!-- ACTIVE Badge -->
+            <span
+              id="statusBadge"
+              style="height: 26px; padding: 0 12px; border-radius: 999px; background: rgba(16,185,129,0.16); border: 1px solid rgba(16,185,129,0.65); color: #34d399; font-size: 11px; font-weight: 700;"
+              class="inline-flex items-center justify-center tracking-wide uppercase"
+            >
+              ACTIVE
+            </span>
+          </div>
+
+          <!-- Row 2: Game & Mode (margin-top: 44px) -->
+          <div style="margin-top: 44px;" class="flex items-center justify-between">
+            <span style="font-size: 15px; font-weight: 600; color: #ffffff;">fc27 · Client de passage</span>
+            <span
+              style="padding: 4px 10px; border-radius: 8px; background: rgba(236,72,153,0.18); border: 1px solid rgba(236,72,153,0.35); color: #f472b6; font-size: 12px; font-weight: 600;"
+            >
+              Matchs
+            </span>
+          </div>
+
+          <!-- Row 3: Timer Pill (margin-top: 42px) -->
+          <div style="margin-top: 42px;" class="flex justify-center">
+            <div
+              id="timerPill"
+              style="padding: 10px 22px; border-radius: 999px; background: rgba(6, 28, 22, 0.72); border: 1.5px solid #10b981; box-shadow: 0 0 16px rgba(16,185,129,0.2);"
+              class="inline-flex items-center gap-2 backdrop-blur-md transition-colors"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10b981" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="shrink-0">
+                <circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M9 2h6"/>
+              </svg>
+              <span style="font-size: 13.5px; font-weight: 600; color: #ffffff; font-variant-numeric: tabular-nums;">
+                Matchs : 1 · <span id="liveTimer">01:30:00</span> restantes
+              </span>
+            </div>
+          </div>
+
+          <!-- Row 4: Prices (margin-top: 48px) -->
+          <div style="margin-top: 48px;" class="flex items-baseline justify-between">
+            <span style="font-size: 12.5px; color: rgba(255,255,255,0.72);">Jeux: 150 DA · Bar: 0 DA</span>
+            <span style="font-size: 15.5px; font-weight: 700; color: #f43f5e;">Total: 150 DA</span>
+          </div>
+
+          <!-- Row 5: 5 Action Buttons (margin-top: 26px, padding: 0 8px) -->
+          <div style="margin-top: 26px; padding: 0 8px;" class="flex items-center justify-between">
+            <!-- Btn 1: Cart+ -->
+            <button
+              onclick="showToast('success', 'Menu Bar & Snacks ouvert pour POST 1.')"
+              class="squircle-btn"
+              style="background: rgba(255,255,255,0.12); border: 1.5px solid rgba(255,255,255,0.22); color: #ffffff;"
+              aria-label="Bar"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/>
+                <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>
+                <path d="M12 6v4"/><path d="M10 8h4"/>
+              </svg>
+            </button>
+
+            <!-- Btn 2: Gamepad -->
+            <button
+              onclick="showToast('success', 'Sélection du jeu pour POST 1 (FC27 actif).')"
+              class="squircle-btn"
+              style="background: rgba(147,51,234,0.24); border: 1.5px solid rgba(168,85,247,0.65); color: #a855f7;"
+              aria-label="Jeu"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="6" x2="10" y1="12" y2="12"/><line x1="8" x2="8" y1="10" y2="14"/>
+                <line x1="15" x2="15.01" y1="13" y2="13"/><line x1="18" x2="18.01" y1="11" y2="11"/>
+                <rect width="20" height="12" x="2" y="6" rx="6"/>
+              </svg>
+            </button>
+
+            <!-- Btn 3: Pause / Resume -->
+            <button
+              id="pauseBtn"
+              onclick="togglePause()"
+              class="squircle-btn"
+              style="background: rgba(217,119,6,0.2); border: 1.5px solid rgba(245,158,11,0.65); color: #f59e0b;"
+              aria-label="Pause"
+            >
+              <svg id="pauseIcon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="4" width="4.5" height="16" rx="1.5"/>
+                <rect x="13.5" y="4" width="4.5" height="16" rx="1.5"/>
+              </svg>
+            </button>
+
+            <!-- Btn 4: Transfer -->
+            <button
+              onclick="showToast('success', 'Choisissez un poste disponible pour transférer POST 1.')"
+              class="squircle-btn"
+              style="background: rgba(255,255,255,0.12); border: 1.5px solid rgba(255,255,255,0.22); color: #ffffff;"
+              aria-label="Transférer"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m17 2 4 4-4 4"/><path d="M3 6h18"/>
+                <path d="m7 22-4-4 4-4"/><path d="M21 18H3"/>
+              </svg>
+            </button>
+
+            <!-- Btn 5: Stop -->
+            <button
+              onclick="showToast('error', 'Session arrêtée sur POST 1 · Total à encaisser : 150 DA.')"
+              class="squircle-btn"
+              style="background: rgba(220,38,38,0.25); border: 1.5px solid rgba(239,68,68,0.7);"
+              aria-label="Arrêter"
+            >
+              <span style="width: 12px; height: 12px; border-radius: 2px; background: #ef4444; display: block;"></span>
+            </button>
+          </div>
+
+          <!-- =============================================================== -->
+          <!-- 8. HIDDEN EXPANDABLE DRAWER (Zero height impact when collapsed) -->
+          <!-- =============================================================== -->
+          <div id="hiddenDrawer" class="drawer-wrapper">
+            <div class="drawer-inner">
+              <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.1);" class="space-y-3">
+                <!-- Micro-Status Row -->
+                <div class="flex items-center justify-between" style="font-size: 11.5px;">
+                  <div class="flex items-center gap-1.5 text-slate-200">
+                    <span class="w-2 h-2 rounded-full bg-[#10b981] shadow-[0_0_8px_#10b981]"></span>
+                    <span style="font-variant-numeric: tabular-nums;">192.168.0.158 · Awake (10ms)</span>
+                  </div>
+                  <span
+                    id="drawerPairPill"
+                    style="padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: rgba(245,158,11,0.16); border: 1px solid rgba(245,158,11,0.45); color: #fbbf24;"
+                  >
+                    Non appairé
+                  </span>
+                </div>
+
+                <!-- 3 Sleek Glassmorphic Control Buttons (height 40px, radius 12px, gap 8px) -->
+                <div class="grid grid-cols-3" style="gap: 8px;">
+                  <!-- 1. Écran -->
+                  <button
+                    onclick="openChiakiSheet()"
+                    style="height: 40px; border-radius: 12px; background: rgba(147,51,234,0.22); border: 1px solid rgba(168,85,247,0.6); color: #f3e8ff; font-size: 12.5px; font-weight: 600;"
+                    class="flex items-center justify-center gap-1.5 backdrop-blur-md active:scale-95 transition-transform"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <rect width="20" height="15" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/>
+                    </svg>
+                    <span>Écran</span>
+                  </button>
+
+                  <!-- 2. Éteindre -->
+                  <button
+                    onclick="handlePowerOff()"
+                    style="height: 40px; border-radius: 12px; background: rgba(239,68,68,0.2); border: 1px solid rgba(239,68,68,0.55); color: #fee2e2; font-size: 12.5px; font-weight: 600;"
+                    class="flex items-center justify-center gap-1.5 backdrop-blur-md active:scale-95 transition-transform"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f87171" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M18.36 6.64A9 9 0 0 1 20.77 15"/><path d="M6.16 6.16a9 9 0 1 0 12.68 12.68"/><path d="M12 2v4"/><path d="m2 2 20 20"/>
+                    </svg>
+                    <span>Éteindre</span>
+                  </button>
+
+                  <!-- 3. Allumer -->
+                  <button
+                    onclick="handlePowerOn()"
+                    style="height: 40px; border-radius: 12px; background: rgba(16,185,129,0.2); border: 1px solid rgba(16,185,129,0.55); color: #d1fae5; font-size: 12.5px; font-weight: 600;"
+                    class="flex items-center justify-center gap-1.5 backdrop-blur-md active:scale-95 transition-transform"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" x2="12" y1="2" y2="12"/>
+                    </svg>
+                    <span>Allumer</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Minimal 36px x 4px Translucent Pull-Handle Indicator -->
+          <button
+            id="drawerHandle"
+            onclick="toggleDrawer()"
+            style="margin-top: 10px;"
+            class="w-full flex justify-center items-center py-1 cursor-pointer focus:outline-none group"
+            aria-expanded="false"
+            aria-label="Étendre les contrôles du poste"
+          >
+            <span
+              style="width: 36px; height: 4px; border-radius: 999px; background: #ffffff; opacity: 0.35;"
+              class="block group-hover:opacity-60 transition-opacity"
+            ></span>
+          </button>
+        </div>
+      </article>
+
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- 10. BOTTOM TOAST BANNER (Directly above Nav Bar)                    -->
+    <!-- =================================================================== -->
+    <div
+      id="toastBar"
+      style="bottom: 66px; min-height: 46px; background: #10b981; padding: 8px 18px; color: #052e16; font-size: 14.5px; font-weight: 600;"
+      class="absolute left-0 right-0 z-30 flex items-center leading-snug transition-colors duration-200"
+    >
+      <span id="toastMessage">Session démarrée avec succès sur POST 1 !</span>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- 10. FIXED BOTTOM NAVIGATION BAR (Height: 66px)                      -->
+    <!-- =================================================================== -->
+    <nav
+      style="height: 66px; background: #0c0816; border-top: 1px solid rgba(255,255,255,0.06);"
+      class="shrink-0 grid grid-cols-5 items-center z-30"
+    >
+      <!-- Home -->
+      <button onclick="selectNav(this)" class="nav-item flex flex-col items-center justify-center gap-1 h-full" style="color: #8c85a1;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M11.47 3.84a.75.75 0 0 1 1.06 0l8.69 8.69a.75.75 0 1 0 1.06-1.06l-8.689-8.69a2.25 2.25 0 0 0-3.182 0l-8.69 8.69a.75.75 0 0 0 1.061 1.06l8.69-8.69Z"/>
+          <path d="m12 5.432 8.159 8.159c.03.03.06.058.091.086v6.198c0 1.035-.84 1.875-1.875 1.875H15a.75.75 0 0 1-.75-.75v-4.5a.75.75 0 0 0-.75-.75h-3a.75.75 0 0 0-.75.75V21a.75.75 0 0 1-.75.75H5.625a1.875 1.875 0 0 1-1.875-1.875v-6.198a2.29 2.29 0 0 0 .091-.086L12 5.432Z"/>
+        </svg>
+        <span style="font-size: 11px; font-weight: 500;">Home</span>
+      </button>
+
+      <!-- Postes (Active) -->
+      <button onclick="selectNav(this)" class="nav-item active flex flex-col items-center justify-center gap-1 h-full relative" style="color: #ec4899;">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M6 9h2v2h2v2H8v2H6v-2H4v-2h2V9zm9.5 1a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zm3 2a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM6.5 6h11A4.5 4.5 0 0 1 22 10.5v3.2a4.3 4.3 0 0 1-7.4 3L13 15h-2l-1.6 1.7A4.3 4.3 0 0 1 2 13.7v-3.2A4.5 4.5 0 0 1 6.5 6z"/>
+        </svg>
+        <span style="font-size: 11px; font-weight: 600;">Postes</span>
+        <span class="nav-indicator w-6 h-[3px] rounded-full bg-[#ec4899] absolute bottom-1"></span>
+      </button>
+
+      <!-- Stock -->
+      <button onclick="selectNav(this)" class="nav-item flex flex-col items-center justify-center gap-1 h-full" style="color: #8c85a1;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M7.5 6v.75H5.513c-.96 0-1.764.724-1.865 1.679l-1.263 12A1.875 1.875 0 0 0 4.25 22.5h15.5a1.875 1.875 0 0 0 1.865-2.071l-1.263-12a1.875 1.875 0 0 0-1.865-1.679H16.5V6a4.5 4.5 0 1 0-9 0ZM12 3a3 3 0 0 0-3 3v.75h6V6a3 3 0 0 0-3-3Z"/>
+        </svg>
+        <span style="font-size: 11px; font-weight: 500;">Stock</span>
+      </button>
+
+      <!-- Rapports -->
+      <button onclick="selectNav(this)" class="nav-item flex flex-col items-center justify-center gap-1 h-full" style="color: #8c85a1;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+          <rect x="4" y="13" width="3.5" height="7" rx="1.2"/>
+          <rect x="10.25" y="5" width="3.5" height="15" rx="1.2"/>
+          <rect x="16.5" y="9" width="3.5" height="11" rx="1.2"/>
+        </svg>
+        <span style="font-size: 11px; font-weight: 500;">Rapports</span>
+      </button>
+
+      <!-- Admin -->
+      <button onclick="selectNav(this)" class="nav-item flex flex-col items-center justify-center gap-1 h-full" style="color: #8c85a1;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm-7.5 8.25a7.5 7.5 0 0 1 15 0 .75.75 0 0 1-.75.75H5.25a.75.75 0 0 1-.75-.75Z"/>
+        </svg>
+        <span style="font-size: 11px; font-weight: 500;">Admin</span>
+      </button>
+    </nav>
+
+    <!-- =================================================================== -->
+    <!-- 9. CHIAKI & LAN TEST LAB BOTTOM SHEET                               -->
+    <!-- =================================================================== -->
+    <div id="chiakiSheet" class="absolute inset-0 z-50 pointer-events-none flex flex-col justify-end">
+      <div onclick="closeChiakiSheet()" class="sheet-backdrop absolute inset-0 bg-black/75 backdrop-blur-sm"></div>
+
+      <div
+        style="background: #120d21; border-top: 1px solid rgba(168,85,247,0.3); border-radius: 26px 26px 0 0;"
+        class="sheet-content relative z-10 w-full max-h-[85%] flex flex-col pointer-events-auto shadow-[0_-16px_48px_rgba(0,0,0,0.85)]"
+      >
+        <!-- Handle -->
+        <div onclick="closeChiakiSheet()" class="w-full pt-3 pb-1 flex justify-center cursor-pointer shrink-0">
+          <span style="width: 38px; height: 4px; border-radius: 999px; background: rgba(255,255,255,0.22);"></span>
+        </div>
+
+        <!-- Sheet Header -->
+        <div class="px-5 py-3 border-b border-white/10 flex items-center justify-between shrink-0">
+          <div>
+            <div class="flex items-center gap-2">
+              <h3 class="text-[15px] font-bold text-white">Chiaki & Réseau · POST 1</h3>
+              <span class="text-[11px] px-2 py-0.5 rounded bg-white/5 border border-white/10 text-[#a49eb8]">192.168.0.158</span>
+            </div>
+            <p class="text-[11.5px] text-[#34d399] mt-0.5 font-medium">● Awake (10ms)</p>
+          </div>
+          <button onclick="closeChiakiSheet()" class="w-8 h-8 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-slate-300">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Sheet Body -->
+        <div class="flex-1 overflow-y-auto no-scrollbar p-5 space-y-4">
+          <!-- HEVC / H264 Toggle -->
+          <div class="grid grid-cols-2 gap-2 p-1 rounded-[14px] bg-[#0b0714] border border-white/10">
+            <button id="codecHevc" onclick="setCodec('HEVC')" class="py-2 rounded-[10px] text-[12.5px] font-semibold text-[#8c85a1] transition-all">HEVC</button>
+            <button id="codecH264" onclick="setCodec('H264')" class="py-2 rounded-[10px] text-[12.5px] font-semibold bg-[#10b981]/20 border border-[#10b981]/50 text-[#34d399] transition-all">H264</button>
+          </div>
+
+          <!-- Démarrer le stream Chiaki -->
+          <button
+            onclick="toggleStream()"
+            style="background: linear-gradient(135deg, #10b981, #34d399); color: #052e16;"
+            class="w-full py-3.5 rounded-[15px] font-bold text-[13.5px] flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(16,185,129,0.28)] active:scale-[0.98] transition-transform"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+            <span id="streamLabel">Démarrer le stream Chiaki</span>
+          </button>
+
+          <!-- Appairer l'appareil (PIN) -->
+          <div class="p-3.5 rounded-[15px] bg-[#18122b] border border-white/10 flex items-center justify-between gap-3">
+            <div>
+              <div class="text-[11px] text-[#8c85a1]">Statut d'appairage</div>
+              <div id="sheetPairText" class="text-[13px] font-bold text-amber-300 mt-0.5">Non appairé</div>
+            </div>
+            <button
+              id="sheetPairBtn"
+              onclick="togglePair()"
+              style="background: rgba(147,51,234,0.28); border: 1px solid #9333ea;"
+              class="px-3.5 py-2 rounded-[12px] text-[12px] font-semibold text-purple-100 active:scale-95 transition-transform"
+            >
+              Appairer l'appareil (PIN)
+            </button>
+          </div>
+
+          <!-- Ping / Wake Buttons -->
+          <div class="grid grid-cols-2 gap-2.5">
+            <button onclick="runPing()" class="py-2.5 rounded-[13px] bg-white/5 border border-white/10 text-[12.5px] font-semibold text-slate-200 active:scale-95 transition-transform">
+              Test Ping
+            </button>
+            <button onclick="runWake()" class="py-2.5 rounded-[13px] bg-amber-500/15 border border-amber-500/45 text-[12.5px] font-semibold text-amber-300 active:scale-95 transition-transform">
+              Réveil DDP / Wake
+            </button>
+          </div>
+
+          <!-- Collapsible LAN Test Lab -->
+          <div class="rounded-[15px] bg-[#0b0714] border border-white/10 overflow-hidden">
+            <button onclick="toggleLanLab()" class="w-full px-3.5 py-3 flex items-center justify-between text-left">
+              <span class="text-[12.5px] font-bold text-[#34d399]">&gt;_ LAN Test Lab</span>
+              <svg id="lanChevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8c85a1" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="transition-transform">
+                <path d="m18 15-6-6-6 6"/>
+              </svg>
+            </button>
+            <div id="lanCollapse" class="lan-collapse">
+              <div>
+                <div id="lanLogs" class="px-3.5 pb-3.5 space-y-2 max-h-36 overflow-y-auto no-scrollbar text-[11px] font-mono">
+                  <div class="p-2 rounded-[10px] bg-white/[0.03] border border-[#10b981]/30">
+                    <div class="flex justify-between text-[10px] text-[#8c85a1] mb-0.5">
+                      <span>22:58:34</span><span class="text-[#34d399]">PS5 DDP:9302</span>
+                    </div>
+                    <div class="text-slate-200">PS5-939 @ 192.168.0.158 [AWAKE]</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- INTERACTIVE JAVASCRIPT                                              -->
+  <!-- =================================================================== -->
+  <script>
+    const state = {
+      expanded: false,
+      paused: false,
+      paired: false,
+      streaming: false,
+      codec: 'H264',
+      lanCollapsed: false,
+      secondsRemaining: 5400 // 01:30:00
+    };
+
+    // 1. Live Countdown Timer
+    function formatTimer(totalSec) {
+      const h = String(Math.floor(totalSec / 3600)).padStart(2, '0');
+      const m = String(Math.floor((totalSec % 3600) / 60)).padStart(2, '0');
+      const s = String(totalSec % 60).padStart(2, '0');
+      return `${h}:${m}:${s}`;
+    }
+
+    setInterval(() => {
+      if (!state.paused && state.secondsRemaining > 0) {
+        state.secondsRemaining--;
+        document.getElementById('liveTimer').textContent = formatTimer(state.secondsRemaining);
+      }
+    }, 1000);
+
+    // 2. Pause / Resume Toggle
+    function togglePause() {
+      state.paused = !state.paused;
+      const badge = document.getElementById('statusBadge');
+      const timerPill = document.getElementById('timerPill');
+      const pauseIcon = document.getElementById('pauseIcon');
+
+      if (state.paused) {
+        badge.textContent = 'EN PAUSE';
+        badge.style.background = 'rgba(245,158,11,0.18)';
+        badge.style.borderColor = 'rgba(245,158,11,0.65)';
+        badge.style.color = '#fbbf24';
+        timerPill.style.borderColor = '#f59e0b';
+        pauseIcon.innerHTML = '<polygon points="7 4 19 12 7 20 7 4"/>';
+        showToast('error', 'Session mise en pause sur POST 1.');
+      } else {
+        badge.textContent = 'ACTIVE';
+        badge.style.background = 'rgba(16,185,129,0.16)';
+        badge.style.borderColor = 'rgba(16,185,129,0.65)';
+        badge.style.color = '#34d399';
+        timerPill.style.borderColor = '#10b981';
+        pauseIcon.innerHTML = '<rect x="6" y="4" width="4.5" height="16" rx="1.5"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.5"/>';
+        showToast('success', 'Session reprise sur POST 1 !');
+      }
+    }
+
+    // 3. Expand / Collapse Hidden Drawer (Click + Touch Swipe)
+    function toggleDrawer(forceState) {
+      state.expanded = typeof forceState === 'boolean' ? forceState : !state.expanded;
+      const card = document.getElementById('postCard');
+      const handle = document.getElementById('drawerHandle');
+      card.classList.toggle('expanded', state.expanded);
+      handle.setAttribute('aria-expanded', String(state.expanded));
+    }
+
+    let swipeStartY = 0;
+    const cardEl = document.getElementById('postCard');
+    cardEl.addEventListener('touchstart', (e) => {
+      swipeStartY = e.touches[0].clientY;
+    }, { passive: true });
+    cardEl.addEventListener('touchend', (e) => {
+      const deltaY = e.changedTouches[0].clientY - swipeStartY;
+      if (deltaY > 36 && !state.expanded) toggleDrawer(true);
+      if (deltaY < -36 && state.expanded) toggleDrawer(false);
+    }, { passive: true });
+
+    // 4. Filter Pills Selection
+    function selectFilter(btn) {
+      document.querySelectorAll('#filterRow .filter-pill').forEach((pill) => {
+        pill.classList.remove('active');
+        const check = pill.querySelector('.pill-check');
+        if (check) check.remove();
+      });
+      btn.classList.add('active');
+      btn.insertAdjacentHTML('afterbegin', `
+        <svg class="pill-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="20 6 9 17 4 12"/>
+        </svg>
+      `);
+    }
+
+    // 5. Bottom Navigation Selection
+    function selectNav(btn) {
+      document.querySelectorAll('.nav-item').forEach((item) => {
+        item.classList.remove('active');
+        item.style.color = '#8c85a1';
+        const ind = item.querySelector('.nav-indicator');
+        if (ind) ind.remove();
+      });
+      btn.classList.add('active');
+      btn.style.color = '#ec4899';
+      btn.insertAdjacentHTML('beforeend', '<span class="nav-indicator w-6 h-[3px] rounded-full bg-[#ec4899] absolute bottom-1"></span>');
+    }
+
+    // 6. Hidden Drawer Power Actions
+    function handlePowerOff() {
+      if (!state.paired) {
+        showToast('error', "POST 1 · Configurez l'URL Smart Plug TV (ne coupez jamais le courant de la console) ou utilisez le Mode Repos via Chiaki.");
+        addLog('POWER OFF', 'red', 'Protection active : Smart Plug TV non configuré ou Chiaki non appairé.');
+      } else {
+        showToast('success', 'POST 1 · Commande Mode Repos envoyée en toute sécurité via Chiaki !');
+        addLog('REST MODE', 'green', 'PS5-939 mise en Mode Repos via Chiaki.');
+      }
+    }
+
+    function handlePowerOn() {
+      showToast('success', 'POST 1 · Signal Wake-on-LAN envoyé vers 192.168.0.158 !');
+      addLog('WAKE-ON-LAN', 'green', 'Paquet de réveil DDP:9302 envoyé.');
+    }
+
+    // 7. Chiaki Bottom Sheet
+    function openChiakiSheet() {
+      document.getElementById('chiakiSheet').classList.add('sheet-open');
+    }
+    function closeChiakiSheet() {
+      document.getElementById('chiakiSheet').classList.remove('sheet-open');
+    }
+
+    function setCodec(codec) {
+      state.codec = codec;
+      const activeCls = 'py-2 rounded-[10px] text-[12.5px] font-semibold bg-[#10b981]/20 border border-[#10b981]/50 text-[#34d399] transition-all';
+      const idleCls = 'py-2 rounded-[10px] text-[12.5px] font-semibold text-[#8c85a1] transition-all';
+      document.getElementById('codecHevc').className = codec === 'HEVC' ? activeCls : idleCls;
+      document.getElementById('codecH264').className = codec === 'H264' ? activeCls : idleCls;
+    }
+
+    function toggleStream() {
+      state.streaming = !state.streaming;
+      const label = document.getElementById('streamLabel');
+      if (state.streaming) {
+        label.textContent = `Arrêter le stream Chiaki (${state.codec})`;
+        addLog('CHIAKI', 'green', `Flux ${state.codec} démarré @ 192.168.0.158`);
+        showToast('success', `Stream Chiaki (${state.codec}) actif sur POST 1.`);
+      } else {
+        label.textContent = 'Démarrer le stream Chiaki';
+        addLog('CHIAKI', 'amber', 'Stream arrêté.');
+      }
+    }
+
+    function togglePair() {
+      state.paired = !state.paired;
+      const pill = document.getElementById('drawerPairPill');
+      const sheetText = document.getElementById('sheetPairText');
+      const sheetBtn = document.getElementById('sheetPairBtn');
+
+      if (state.paired) {
+        pill.textContent = 'Appairé';
+        pill.style.background = 'rgba(16,185,129,0.16)';
+        pill.style.borderColor = 'rgba(16,185,129,0.5)';
+        pill.style.color = '#34d399';
+        sheetText.textContent = 'Appairé (PIN vérifié)';
+        sheetText.className = 'text-[13px] font-bold text-[#34d399] mt-0.5';
+        sheetBtn.textContent = 'Dissocier';
+        addLog('PAIR PIN', 'green', 'PS5-939 appairée avec succès.');
+        showToast('success', 'POST 1 appairé ! Mode Repos Chiaki activé.');
+      } else {
+        pill.textContent = 'Non appairé';
+        pill.style.background = 'rgba(245,158,11,0.16)';
+        pill.style.borderColor = 'rgba(245,158,11,0.45)';
+        pill.style.color = '#fbbf24';
+        sheetText.textContent = 'Non appairé';
+        sheetText.className = 'text-[13px] font-bold text-amber-300 mt-0.5';
+        sheetBtn.textContent = "Appairer l'appareil (PIN)";
+        addLog('UNPAIR', 'amber', 'Appairage retiré.');
+      }
+    }
+
+    function runPing() {
+      const ms = Math.floor(Math.random() * 4) + 8;
+      addLog('PING', 'green', `192.168.0.158 → réponse en ${ms}ms`);
+      showToast('success', `Ping POST 1 : ${ms}ms.`);
+    }
+
+    function runWake() {
+      addLog('DDP:9302', 'amber', 'Paquet de réveil DDP envoyé à PS5-939.');
+      showToast('success', 'Signal de réveil DDP envoyé à POST 1.');
+    }
+
+    function toggleLanLab() {
+      state.lanCollapsed = !state.lanCollapsed;
+      document.getElementById('lanCollapse').classList.toggle('collapsed', state.lanCollapsed);
+      document.getElementById('lanChevron').style.transform = state.lanCollapsed ? 'rotate(180deg)' : 'rotate(0deg)';
+    }
+
+    function addLog(tag, color, message) {
+      const container = document.getElementById('lanLogs');
+      const now = new Date().toTimeString().split(' ')[0];
+      const map = {
+        green: { b: 'border-[#10b981]/30', t: 'text-[#34d399]' },
+        red: { b: 'border-[#ef4444]/35', t: 'text-[#f87171]' },
+        amber: { b: 'border-[#f59e0b]/35', t: 'text-[#fbbf24]' }
+      };
+      const c = map[color] || map.green;
+      container.insertAdjacentHTML('afterbegin', `
+        <div class="p-2 rounded-[10px] bg-white/[0.03] border ${c.b}">
+          <div class="flex justify-between text-[10px] text-[#8c85a1] mb-0.5">
+            <span>${now}</span><span class="${c.t}">${tag}</span>
+          </div>
+          <div class="text-slate-200">${message}</div>
+        </div>
+      `);
+    }
+
+    // 8. Toast Banner
+    function showToast(type, message) {
+      const bar = document.getElementById('toastBar');
+      const text = document.getElementById('toastMessage');
+      text.textContent = message;
+      if (type === 'error') {
+        bar.style.background = '#ef4444';
+        bar.style.color = '#ffffff';
+        bar.style.fontSize = '13px';
+      } else {
+        bar.style.background = '#10b981';
+        bar.style.color = '#052e16';
+        bar.style.fontSize = '14.5px';
+      }
+    }
+  </script>
+</body>
+</html>
+```

@@ -16,6 +16,8 @@ import com.example.hardware.PairingKeyStorage
 import com.example.hardware.PairingKeyVault
 import com.example.hardware.PlayStationDdpParser
 import com.example.hardware.PsnAccountIdCodec
+import com.example.hardware.PsnAuthClient
+import com.example.hardware.PsnRedirectResult
 import com.example.hardware.ScreenStreamKind
 import com.example.hardware.StoredPairingCredentials
 import com.example.hardware.StoredXboxAuth
@@ -332,5 +334,42 @@ class ConsoleHardwareAndBridgeTest {
         assertEquals(0.toShort(), idle.rightY)
         assertFalse(idle.touch1.active)
         assertFalse(idle.touch2.active)
+    }
+
+    @Test
+    fun `psn oauth allowlist, redirect parsing, and 64-bit little-endian account id codec match chiaki spec`() {
+        // 0x112210F47DE98115 == 1234567890123456789 -> little-endian bytes: 15 81 E9 7D F4 10 22 11
+        val b64 = PsnAccountIdCodec.encodeDecimalAccountIdToBase64("1234567890123456789")
+        assertNotNull(b64)
+        val decoded = PsnAccountIdCodec.decodeBase64To8Bytes(b64!!)
+        assertArrayEquals(
+            byteArrayOf(0x15, 0x81.toByte(), 0xE9.toByte(), 0x7D, 0xF4.toByte(), 0x10, 0x22, 0x11),
+            decoded
+        )
+        assertEquals(b64, PsnAccountIdCodec.normalizeToBase64("1234567890123456789"))
+        assertEquals(b64, PsnAccountIdCodec.normalizeToBase64(b64))
+        assertNull(PsnAccountIdCodec.normalizeToBase64("bad"))
+
+        // Strict HTTPS allowlist for Sony OAuth WebView
+        assertTrue(PsnAuthClient.isAllowedSonyAuthUrl("https://ca.account.sony.com/api/authz/v3/oauth/authorize?client_id=1"))
+        assertTrue(PsnAuthClient.isAllowedSonyAuthUrl("https://remoteplay.dl.playstation.net/remoteplay/redirect?code=v3.abc"))
+        assertFalse(PsnAuthClient.isAllowedSonyAuthUrl("http://ca.account.sony.com/api/authz/v3/oauth/authorize"))
+        assertFalse(PsnAuthClient.isAllowedSonyAuthUrl("javascript:alert(1)"))
+        assertFalse(PsnAuthClient.isAllowedSonyAuthUrl("https://evil.example.com/sony.com"))
+
+        // Redirect parsing + CSRF state check
+        val state = "state_xyz_99"
+        val okUrl = "https://remoteplay.dl.playstation.net/remoteplay/redirect?code=v3.abc123&state=$state"
+        val res = PsnAuthClient.extractCodeFromRedirect(okUrl, state)
+        assertTrue(res is PsnRedirectResult.CodeReceived)
+        assertEquals("v3.abc123", (res as PsnRedirectResult.CodeReceived).code)
+
+        val badStateUrl = "https://remoteplay.dl.playstation.net/remoteplay/redirect?code=v3.abc123&state=wrong"
+        assertTrue(PsnAuthClient.extractCodeFromRedirect(badStateUrl, state) is PsnRedirectResult.Error)
+
+        // External browser pasted URL (without expectedState) still extracts code cleanly
+        val pastedRes = PsnAuthClient.extractCodeFromRedirect(badStateUrl, expectedState = null)
+        assertTrue(pastedRes is PsnRedirectResult.CodeReceived)
+        assertEquals("v3.abc123", (pastedRes as PsnRedirectResult.CodeReceived).code)
     }
 }

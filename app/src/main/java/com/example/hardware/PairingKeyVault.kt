@@ -89,6 +89,33 @@ object PsnAccountIdCodec {
     fun isValidBase64AccountId(base64Input: String): Boolean =
         decodeBase64To8Bytes(base64Input) != null
 
+    /**
+     * Converts a Sony numeric 64-bit unsigned `accountId` / `user_id` string (e.g. from PSN OAuth)
+     * into the 8-byte little-endian binary Base64 format required by libchiaki (`struct.pack("<Q", id)`).
+     */
+    fun encodeDecimalAccountIdToBase64(decimalId: String): String? {
+        val cleaned = decimalId.trim()
+        if (cleaned.isEmpty() || !cleaned.all(Char::isDigit)) return null
+        val value = cleaned.toULongOrNull() ?: return null
+        val bytes = ByteArray(REQUIRED_BYTE_LENGTH) { idx ->
+            ((value shr (idx * 8)) and 0xFFUL).toByte()
+        }
+        return encode8BytesToBase64(bytes)
+    }
+
+    /**
+     * Accepts either an already-encoded 8-byte Base64 PSN Account ID OR a decimal 64-bit PSN user_id,
+     * returning the normalized 8-byte Base64 string or null if invalid.
+     */
+    fun normalizeToBase64(input: String): String? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return null
+        if (trimmed.length >= 6 && trimmed.all(Char::isDigit)) {
+            return encodeDecimalAccountIdToBase64(trimmed)
+        }
+        return if (decodeBase64To8Bytes(trimmed) != null) trimmed else null
+    }
+
     fun encode8BytesToBase64(bytes: ByteArray): String {
         require(bytes.size == REQUIRED_BYTE_LENGTH) {
             "PSN Account ID must be exactly $REQUIRED_BYTE_LENGTH bytes"

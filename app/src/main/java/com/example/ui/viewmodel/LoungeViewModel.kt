@@ -22,8 +22,11 @@ import com.example.hardware.ConsoleQuickMacro
 import com.example.hardware.DiscoveredConsole
 import com.example.hardware.HardwareCommandResult
 import com.example.hardware.LanDiagnosticEntry
+import com.example.hardware.NativeStreamState
 import com.example.hardware.PairingKeyVault
 import com.example.hardware.PingStatus
+import com.example.hardware.PsnAccountIdCodec
+import com.example.hardware.PsnAuthClient
 import com.example.hardware.StationStreamSessionState
 import com.example.hardware.StoredPairingCredentials
 import com.example.hardware.StoredXboxAuth
@@ -126,8 +129,16 @@ class LoungeViewModel(
     private val _consoleTelemetry = MutableStateFlow<Map<String, ConsoleLiveTelemetry>>(emptyMap())
     val consoleTelemetry: StateFlow<Map<String, ConsoleLiveTelemetry>> = _consoleTelemetry.asStateFlow()
 
+    private val psnAuthClient = PsnAuthClient()
+
     private val _pairingInProgress = MutableStateFlow(false)
     val pairingInProgress: StateFlow<Boolean> = _pairingInProgress.asStateFlow()
+
+    private val _psnLookupInProgress = MutableStateFlow(false)
+    val psnLookupInProgress: StateFlow<Boolean> = _psnLookupInProgress.asStateFlow()
+
+    private val _pairingError = MutableStateFlow<String?>(null)
+    val pairingError: StateFlow<String?> = _pairingError.asStateFlow()
 
     // Bottom emerald toast banner (matches screenshot)
     private val _toast = MutableStateFlow<BannerToast?>(null)
@@ -358,9 +369,41 @@ class LoungeViewModel(
         }
     }
 
+    private fun stationWithVaultCredentials(station: GamingStation): GamingStation {
+        val creds = loadStoredPairingCredentials(station) ?: return station
+        return station.copy(
+            psnAccountId = station.psnAccountId.ifBlank { creds.psnAccountIdBase64 },
+            psnCredential = station.psnCredential.ifBlank { creds.registKeyHex },
+            rpKey = station.rpKey.ifBlank { creds.rpKeyHex },
+            macAddress = station.macAddress.ifBlank { creds.consoleMac }
+        )
+    }
+
     fun powerOnStation(station: GamingStation) {
         viewModelScope.launch {
-            val res: HardwareCommandResult = hardwareController.powerOnStation(station)
+            val enriched = stationWithVaultCredentials(station)
+            val isPs = enriched.platformEnum == ConsolePlatform.PS5 || enriched.platformEnum == ConsolePlatform.PS4
+            if (isPs &&
+                enriched.psnCredential.isBlank() &&
+                enriched.macAddress.isBlank() &&
+                enriched.powerOnUrl.isBlank()
+            ) {
+                val msg = currentStrings().pairRequiredForPowerError
+                _hardwareFeedback.value = "${station.name}: $msg"
+                appendDiagnostics(
+                    listOf(
+                        LanDiagnosticEntry(
+                            timestamp = nowTimeLabel(),
+                            protocol = "POWER ON (${station.platform})",
+                            ok = false,
+                            detail = "${station.name} → $msg"
+                        )
+                    )
+                )
+                showToast("${station.name} • $msg", isError = true)
+                return@launch
+            }
+            val res: HardwareCommandResult = hardwareController.powerOnStation(enriched)
             _hardwareFeedback.value = "${station.name}: ${res.detail}"
             appendDiagnostics(
                 listOf(
@@ -373,25 +416,184 @@ class LoungeViewModel(
                 )
             )
             showToast("${station.name} • ${res.detail}", isError = !res.ok)
+            if (res.ok) {
+                delay(2000L)
+                refreshStationTelemetry(enriched)
+            }
         }
     }
 
     fun powerOffStation(station: GamingStation) {
         val bridgeUrl = currentProfile().desktopBridgeUrl
         viewModelScope.launch {
-            val res: HardwareCommandResult = hardwareController.powerOffStation(station, bridgeUrl)
-            _hardwareFeedback.value = "${station.name}: ${res.detail}"
+            val strings = currentStrings()
+            val enriched = stationWithVaultCredentials(station)
+            val isPs = enriched.platformEnum == ConsolePlatform.PS5 || enriched.platformEnum == ConsolePlatform.PS4
+
+            // 1) PlayStation: send real Rest Mode via libchiaki (active stream OR brief temporary session)
+            if (isPs) {
+                val creds = loadStoredPairingCredentials(enriched)
+                if (ChiakiNativeBridge.isStationStreaming(enriched.id)) {
+                    val standbyOk = ChiakiNativeBridge.sendConsoleStandby(enriched.id)
+                    if (enriched.powerOffUrl.isNotBlank()) {
+                        hardwareController.triggerSmartPlug(enriched.powerOffUrl)
+                    }
+                    val detail = if (standbyOk) {
+                        if (strings.isArabic) "تم إرسال أمر وضع السكون (Rest Mode) بنجاح ✓" else "Mode Repos (Rest Mode) envoyé ✓"
+                    } else {
+                        if (strings.isArabic) "تعذر إرسال وضع السكون — تأكد من استقرار البث" else "Échec de l'envoi du Mode Repos"
+                    }
+                    _hardwareFeedback.value = "${station.name}: $detail"
+                    appendDiagnostics(
+                        listOf(
+                            LanDiagnosticEntry(
+                                timestamp = nowTimeLabel(),
+                                protocol = "REST MODE (${station.platform})",
+                                ok = standbyOk,
+                                detail = "${station.name} → $detail"
+                            )
+                        )
+                    )
+                    showToast("${station.name} • $detail", isError = !standbyOk)
+                    if (standbyOk) {
+                        delay(1800L)
+                        refreshStationTelemetry(enriched)
+                    }
+                    return@launch
+                } else if (ChiakiNativeBridge.isNativeLibraryLoaded &&
+                    creds != null &&
+                    creds.isComplete() &&
+                    enriched.ipAddress.isNotBlank()
+                ) {
+                    _hardwareFeedback.value = "${station.name}: ${strings.sendingRestModeStatus}"
+                    val started = ChiakiNativeBridge.startNativeSession(
+                        stationId = enriched.id,
+                        hostIp = enriched.ipAddress,
+                        platform = enriched.platformEnum,
+                        registKeyHex = creds.registKeyHex,
+                        rpKeyHex = creds.rpKeyHex,
+                        codec = ChiakiVideoCodec.H264
+                    )
+                    var standbyOk = false
+                    var failureReason = ""
+                    if (started) {
+                        val deadline = System.currentTimeMillis() + 7_000L
+                        while (System.currentTimeMillis() < deadline) {
+                            val st = ChiakiNativeBridge.getStationState(enriched.id)
+                            if (st.state == NativeStreamState.STREAMING) {
+                                standbyOk = ChiakiNativeBridge.sendConsoleStandby(enriched.id)
+                                delay(600L)
+                                break
+                            }
+                            if (st.state == NativeStreamState.ERROR || st.state == NativeStreamState.DISCONNECTED) {
+                                failureReason = st.lastError.orEmpty()
+                                break
+                            }
+                            delay(200L)
+                        }
+                        ChiakiNativeBridge.stopNativeSession(enriched.id)
+                    } else {
+                        failureReason = ChiakiNativeBridge.getStationState(enriched.id).lastError.orEmpty()
+                    }
+                    if (enriched.powerOffUrl.isNotBlank()) {
+                        hardwareController.triggerSmartPlug(enriched.powerOffUrl)
+                    }
+                    val detail = if (standbyOk) {
+                        if (strings.isArabic) "تم إدخال ${station.platform} في وضع السكون (Rest Mode) ✓" else "${station.platform} mise en Mode Repos ✓"
+                    } else {
+                        val suffix = if (failureReason.isNotBlank()) " ($failureReason)" else ""
+                        if (strings.isArabic) {
+                            "تعذر الاتصال بـ ${station.platform} لوضع السكون — تأكد أن الكونسول شغال والـ Remote Play مفعّل$suffix"
+                        } else {
+                            "Impossible d'activer le Mode Repos sur ${station.platform}$suffix"
+                        }
+                    }
+                    _hardwareFeedback.value = "${station.name}: $detail"
+                    appendDiagnostics(
+                        listOf(
+                            LanDiagnosticEntry(
+                                timestamp = nowTimeLabel(),
+                                protocol = "REST MODE (${station.platform})",
+                                ok = standbyOk,
+                                detail = "${station.name} → $detail"
+                            )
+                        )
+                    )
+                    showToast("${station.name} • $detail", isError = !standbyOk)
+                    if (standbyOk) {
+                        delay(1800L)
+                        refreshStationTelemetry(enriched)
+                    }
+                    return@launch
+                } else if (enriched.powerOffUrl.isBlank() && bridgeUrl.isBlank()) {
+                    val msg = strings.pairRequiredForPowerError
+                    _hardwareFeedback.value = "${station.name}: $msg"
+                    appendDiagnostics(
+                        listOf(
+                            LanDiagnosticEntry(
+                                timestamp = nowTimeLabel(),
+                                protocol = "POWER OFF (${station.platform})",
+                                ok = false,
+                                detail = "${station.name} → $msg"
+                            )
+                        )
+                    )
+                    showToast("${station.name} • $msg", isError = true)
+                    return@launch
+                }
+            }
+
+            // 2) Xbox: send real Sleep via active WebRTC stream if streaming
+            if (enriched.platformEnum == ConsolePlatform.XBOX &&
+                XboxWebRtcEngine.isStationStreaming(enriched.id)
+            ) {
+                val sleepOk = XboxWebRtcEngine.executeQuickMacro(xboxClient, enriched.id, ConsoleQuickMacro.SLEEP_CONSOLE)
+                if (enriched.powerOffUrl.isNotBlank()) {
+                    hardwareController.triggerSmartPlug(enriched.powerOffUrl)
+                }
+                val detail = if (sleepOk) {
+                    if (strings.isArabic) "تم إرسال أمر وضع النوم إلى Xbox ✓" else "Mise en veille Xbox envoyée ✓"
+                } else {
+                    if (strings.isArabic) "تعذر إرسال أمر النوم إلى Xbox" else "Échec de la mise en veille Xbox"
+                }
+                _hardwareFeedback.value = "${station.name}: $detail"
+                appendDiagnostics(
+                    listOf(
+                        LanDiagnosticEntry(
+                            timestamp = nowTimeLabel(),
+                            protocol = "SLEEP (XBOX)",
+                            ok = sleepOk,
+                            detail = "${station.name} → $detail"
+                        )
+                    )
+                )
+                showToast("${station.name} • $detail", isError = !sleepOk)
+                return@launch
+            }
+
+            // 3) Fallback: TV Smart Plug OFF URL or Desktop LAN Bridge
+            val res: HardwareCommandResult = hardwareController.powerOffStation(enriched, bridgeUrl)
+            val displayDetail = if (!res.ok && enriched.platformEnum == ConsolePlatform.XBOX && enriched.powerOffUrl.isBlank()) {
+                if (strings.isArabic) {
+                    "ابدأ بث Xbox المباشر لإرسال وضع النوم، أو أضف رابط قابس التلفاز الذكي."
+                } else {
+                    "Démarrez le flux Xbox WebRTC pour la mise en veille, ou configurez une prise TV."
+                }
+            } else {
+                res.detail
+            }
+            _hardwareFeedback.value = "${station.name}: $displayDetail"
             appendDiagnostics(
                 listOf(
                     LanDiagnosticEntry(
                         timestamp = nowTimeLabel(),
                         protocol = "POWER OFF (${station.platform})",
                         ok = res.ok,
-                        detail = "${station.name} → ${res.detail}"
+                        detail = "${station.name} → $displayDetail"
                     )
                 )
             )
-            showToast("${station.name} • ${res.detail}", isError = !res.ok)
+            showToast("${station.name} • $displayDetail", isError = !res.ok)
         }
     }
 
@@ -416,7 +618,25 @@ class LoungeViewModel(
 
     fun wakeConsole(station: GamingStation) {
         viewModelScope.launch {
-            val res = hardwareController.wakeConsole(station)
+            val enriched = stationWithVaultCredentials(station)
+            val isPs = enriched.platformEnum == ConsolePlatform.PS5 || enriched.platformEnum == ConsolePlatform.PS4
+            if (isPs && enriched.psnCredential.isBlank() && enriched.macAddress.isBlank()) {
+                val msg = currentStrings().pairRequiredForPowerError
+                _hardwareFeedback.value = "${station.name}: $msg"
+                appendDiagnostics(
+                    listOf(
+                        LanDiagnosticEntry(
+                            timestamp = nowTimeLabel(),
+                            protocol = "WAKE ${station.platform}",
+                            ok = false,
+                            detail = "${station.name} → $msg"
+                        )
+                    )
+                )
+                showToast("${station.name} • $msg", isError = true)
+                return@launch
+            }
+            val res = hardwareController.wakeConsole(enriched)
             _hardwareFeedback.value = "${station.name}: ${res.detail}"
             appendDiagnostics(
                 listOf(
@@ -429,6 +649,54 @@ class LoungeViewModel(
                 )
             )
             showToast("${station.name} • ${res.detail}", isError = !res.ok)
+            if (res.ok) {
+                delay(2000L)
+                refreshStationTelemetry(enriched)
+            }
+        }
+    }
+
+    fun clearPairingError() {
+        _pairingError.value = null
+    }
+
+    fun fetchPsnAccountIdFromAuthCode(
+        authCode: String,
+        onResolved: (accountIdBase64: String, onlineId: String) -> Unit
+    ) {
+        if (_psnLookupInProgress.value) return
+        viewModelScope.launch {
+            _psnLookupInProgress.value = true
+            _pairingError.value = null
+            psnAuthClient.exchangeAuthCodeForAccountId(authCode)
+                .onSuccess { info ->
+                    appendDiagnostics(
+                        listOf(
+                            LanDiagnosticEntry(
+                                timestamp = nowTimeLabel(),
+                                protocol = "PSN OAUTH",
+                                ok = true,
+                                detail = "Resolved PSN Account ID (${info.onlineId.ifBlank { info.numericAccountId }})"
+                            )
+                        )
+                    )
+                    onResolved(info.accountIdBase64, info.onlineId)
+                }
+                .onFailure { err ->
+                    val msg = err.localizedMessage ?: "Failed to fetch PSN Account ID from Sony"
+                    _pairingError.value = msg
+                    appendDiagnostics(
+                        listOf(
+                            LanDiagnosticEntry(
+                                timestamp = nowTimeLabel(),
+                                protocol = "PSN OAUTH",
+                                ok = false,
+                                detail = msg
+                            )
+                        )
+                    )
+                }
+            _psnLookupInProgress.value = false
         }
     }
 
@@ -456,12 +724,21 @@ class LoungeViewModel(
         onFinished: (Boolean) -> Unit
     ) {
         if (_pairingInProgress.value) return
+        val normalizedAccountId = PsnAccountIdCodec.normalizeToBase64(psnAccountIdBase64)
+        if (normalizedAccountId == null) {
+            val errMsg = "Invalid PSN Account ID (use PlayStation Login button or 8-byte Base64)"
+            _pairingError.value = errMsg
+            _hardwareFeedback.value = "${station.name}: $errMsg"
+            onFinished(false)
+            return
+        }
         viewModelScope.launch {
             _pairingInProgress.value = true
+            _pairingError.value = null
             val reg = ChiakiNativeBridge.registerConsole(
                 hostIp = station.ipAddress,
                 platform = station.platformEnum,
-                psnAccountIdBase64 = psnAccountIdBase64,
+                psnAccountIdBase64 = normalizedAccountId,
                 pin8Digits = pin8Digits
             )
             if (reg.ok) {
@@ -469,7 +746,7 @@ class LoungeViewModel(
                 pairingKeyVault.save(
                     StoredPairingCredentials(
                         stationId = station.id,
-                        psnAccountIdBase64 = psnAccountIdBase64.trim(),
+                        psnAccountIdBase64 = normalizedAccountId,
                         registKeyHex = reg.registKeyHex,
                         rpKeyHex = reg.rpKeyHex,
                         consoleMac = reg.consoleMac.ifBlank { station.macAddress },
@@ -479,11 +756,13 @@ class LoungeViewModel(
                 repository.saveStationPairingKeys(
                     userId = currentUserId,
                     stationId = station.id,
-                    psnAccountId = psnAccountIdBase64,
+                    psnAccountId = normalizedAccountId,
                     psnCredential = reg.registKeyHex,
                     rpKey = reg.rpKeyHex,
                     macAddress = reg.consoleMac.ifBlank { station.macAddress }
                 ).onSuccess {
+                    val okMsg = "${station.name} • ${currentStrings().pairedStatusBadge}"
+                    _hardwareFeedback.value = okMsg
                     appendDiagnostics(
                         listOf(
                             LanDiagnosticEntry(
@@ -494,13 +773,18 @@ class LoungeViewModel(
                             )
                         )
                     )
-                    showToast("${station.name} • ${currentStrings().pairedStatusBadge}")
+                    showToast(okMsg)
                     onFinished(true)
                 }.onFailure { err ->
-                    showToast(err.localizedMessage ?: "Failed to save pairing keys", isError = true)
+                    val msg = err.localizedMessage ?: "Failed to save pairing keys"
+                    _pairingError.value = msg
+                    _hardwareFeedback.value = "${station.name}: $msg"
+                    showToast(msg, isError = true)
                     onFinished(false)
                 }
             } else {
+                _pairingError.value = reg.errorMessage
+                _hardwareFeedback.value = "${station.name}: ${reg.errorMessage}"
                 appendDiagnostics(
                     listOf(
                         LanDiagnosticEntry(
@@ -525,12 +809,13 @@ class LoungeViewModel(
         rpKey: String,
         onFinished: (Boolean) -> Unit
     ) {
+        val normalizedAccountId = PsnAccountIdCodec.normalizeToBase64(psnAccountId) ?: psnAccountId.trim()
         viewModelScope.launch {
             if (psnCredential.isNotBlank() && rpKey.isNotBlank()) {
                 pairingKeyVault.save(
                     StoredPairingCredentials(
                         stationId = station.id,
-                        psnAccountIdBase64 = psnAccountId.trim(),
+                        psnAccountIdBase64 = normalizedAccountId,
                         registKeyHex = psnCredential.trim(),
                         rpKeyHex = rpKey.trim(),
                         consoleMac = station.macAddress
@@ -540,15 +825,19 @@ class LoungeViewModel(
             repository.saveStationPairingKeys(
                 userId = currentUserId,
                 stationId = station.id,
-                psnAccountId = psnAccountId,
+                psnAccountId = normalizedAccountId,
                 psnCredential = psnCredential,
                 rpKey = rpKey,
                 macAddress = station.macAddress
             ).onSuccess {
+                _pairingError.value = null
+                _hardwareFeedback.value = "${station.name} • ${currentStrings().pairedStatusBadge}"
                 showToast("${station.name} ✓")
                 onFinished(true)
             }.onFailure { err ->
-                showToast(err.localizedMessage ?: "Failed to save pairing keys", isError = true)
+                val msg = err.localizedMessage ?: "Failed to save pairing keys"
+                _pairingError.value = msg
+                showToast(msg, isError = true)
                 onFinished(false)
             }
         }
@@ -561,6 +850,8 @@ class LoungeViewModel(
         if (!ChiakiNativeBridge.isNativeLibraryLoaded) return
         val creds = loadStoredPairingCredentials(station)
         if (station.ipAddress.isBlank() || creds == null || !creds.isComplete()) {
+            val msg = currentStrings().pairRequiredForPowerError
+            _hardwareFeedback.value = "${station.name}: $msg"
             showToast("${station.name} • ${currentStrings().unpairedStatusBadge}", isError = true)
             return
         }
@@ -574,6 +865,7 @@ class LoungeViewModel(
                 codec = codec
             )
             if (started) {
+                _hardwareFeedback.value = "${station.name}: Chiaki ${codec.code} (${station.ipAddress})"
                 appendDiagnostics(
                     listOf(
                         LanDiagnosticEntry(
@@ -588,6 +880,7 @@ class LoungeViewModel(
                 val reason = ChiakiNativeBridge.getStationState(station.id).lastError
                     ?: ChiakiNativeBridge.lastError.value
                     ?: "Stream failed to connect"
+                _hardwareFeedback.value = "${station.name}: $reason"
                 appendDiagnostics(
                     listOf(
                         LanDiagnosticEntry(
@@ -614,22 +907,29 @@ class LoungeViewModel(
 
     fun sendNativeConsoleStandby(station: GamingStation) {
         if (!ChiakiNativeBridge.isNativeLibraryLoaded) return
+        if (!ChiakiNativeBridge.isStationStreaming(station.id)) {
+            powerOffStation(station)
+            return
+        }
         viewModelScope.launch {
             val ok = ChiakiNativeBridge.sendConsoleStandby(station.id)
+            val msg = if (ok) {
+                "${station.name} • Rest Mode ✓"
+            } else {
+                "${station.name} • Standby failed"
+            }
+            _hardwareFeedback.value = msg
             appendDiagnostics(
                 listOf(
                     LanDiagnosticEntry(
                         timestamp = nowTimeLabel(),
                         protocol = "STANDBY (${station.platform})",
                         ok = ok,
-                        detail = if (ok) "${station.name} → Rest Mode sent" else "${station.name} → Standby failed (start stream first)"
+                        detail = if (ok) "${station.name} → Rest Mode sent" else "${station.name} → Standby failed"
                     )
                 )
             )
-            showToast(
-                if (ok) "${station.name} • Rest Mode ✓" else "${station.name} • Standby failed",
-                isError = !ok
-            )
+            showToast(msg, isError = !ok)
         }
     }
 
@@ -813,25 +1113,44 @@ class LoungeViewModel(
     }
 
     fun executeConsoleQuickMacro(station: GamingStation, macro: ConsoleQuickMacro) {
+        // Sleep macro can work even before opening video stream by auto-connecting for Rest Mode
+        if (macro == ConsoleQuickMacro.SLEEP_CONSOLE) {
+            val streaming = when (station.platformEnum) {
+                ConsolePlatform.XBOX -> XboxWebRtcEngine.isStationStreaming(station.id)
+                ConsolePlatform.PS5, ConsolePlatform.PS4 -> ChiakiNativeBridge.isStationStreaming(station.id)
+            }
+            if (!streaming) {
+                powerOffStation(station)
+                return
+            }
+        }
         viewModelScope.launch {
             val ok = when (station.platformEnum) {
                 ConsolePlatform.XBOX -> XboxWebRtcEngine.executeQuickMacro(xboxClient, station.id, macro)
                 ConsolePlatform.PS5, ConsolePlatform.PS4 -> ChiakiNativeBridge.executeQuickMacro(station.id, macro)
             }
+            val strings = currentStrings()
+            val detail = if (ok) {
+                strings.quickMacroSentToast
+            } else if ((station.platformEnum == ConsolePlatform.PS5 || station.platformEnum == ConsolePlatform.PS4) &&
+                loadStoredPairingCredentials(station) == null
+            ) {
+                strings.pairRequiredForPowerError
+            } else {
+                if (strings.isArabic) "اضغط «بدء بث الشاشة» أولاً لإرسال أوامر اليد" else "Démarrez d'abord le flux en direct"
+            }
+            _hardwareFeedback.value = "${station.name}: $detail"
             appendDiagnostics(
                 listOf(
                     LanDiagnosticEntry(
                         timestamp = nowTimeLabel(),
                         protocol = "MACRO ${macro.name}",
                         ok = ok,
-                        detail = if (ok) "${station.name} → ${macro.name} executed" else "${station.name} → start live stream first"
+                        detail = "${station.name} → $detail"
                     )
                 )
             )
-            showToast(
-                if (ok) "${station.name} • ${currentStrings().quickMacroSentToast}" else "${station.name} • Start live stream first",
-                isError = !ok
-            )
+            showToast("${station.name} • $detail", isError = !ok)
         }
     }
 

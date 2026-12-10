@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
@@ -95,6 +96,7 @@ import com.example.ui.theme.NeonVioletBright
 import com.example.ui.theme.NeonVioletContainer
 import com.example.ui.theme.ObsidianBackground
 import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.PlatformPs5Blue
 import com.example.ui.theme.PlatformXboxGreen
 import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.SurfaceCard
@@ -131,6 +133,7 @@ fun ScreenControlModal(
     onToggleXboxMute: () -> Unit,
     onExecuteQuickMacro: (ConsoleQuickMacro) -> Unit,
     onEditNetwork: () -> Unit,
+    onOpenSetupGuide: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -251,10 +254,24 @@ fun ScreenControlModal(
                                 color = TextSecondary
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = onOpenSetupGuide,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("monitor_setup_guide_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                    contentDescription = strings.setupGuideAction,
+                                    tint = NeonVioletBright
+                                )
+                            }
                             IconButton(
                                 onClick = onEditNetwork,
-                                modifier = Modifier.testTag("monitor_edit_network_button")
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("monitor_edit_network_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Settings,
@@ -264,7 +281,9 @@ fun ScreenControlModal(
                             }
                             IconButton(
                                 onClick = onDismiss,
-                                modifier = Modifier.testTag("monitor_close_button")
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("monitor_close_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
@@ -409,18 +428,27 @@ fun ScreenControlModal(
                             }
                         }
 
+                        val isPsPaired = station.hasPlayStationPairingKeys()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
                                 onClick = {
-                                    if (isNativeStreamingThisStation) onStopNativeStream() else onStartNativeStream(selectedCodec)
+                                    when {
+                                        isNativeStreamingThisStation -> onStopNativeStream()
+                                        !isPsPaired -> onOpenPairing()
+                                        else -> onStartNativeStream(selectedCodec)
+                                    }
                                 },
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isNativeStreamingThisStation) CrimsonStop else EmeraldActive,
-                                    contentColor = if (isNativeStreamingThisStation) Color.White else Color(0xFF042219)
+                                    containerColor = when {
+                                        isNativeStreamingThisStation -> CrimsonStop
+                                        !isPsPaired -> PlatformPs5Blue
+                                        else -> EmeraldActive
+                                    },
+                                    contentColor = if (isNativeStreamingThisStation || !isPsPaired) Color.White else Color(0xFF042219)
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -428,12 +456,20 @@ fun ScreenControlModal(
                                     .testTag("native_chiaki_stream_toggle_button")
                             ) {
                                 Icon(
-                                    imageVector = if (isNativeStreamingThisStation) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                    imageVector = when {
+                                        isNativeStreamingThisStation -> Icons.Default.Stop
+                                        !isPsPaired -> Icons.Default.Key
+                                        else -> Icons.Default.PlayArrow
+                                    },
                                     contentDescription = null
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (isNativeStreamingThisStation) strings.stopNativeStream else strings.startNativeStream,
+                                    text = when {
+                                        isNativeStreamingThisStation -> strings.stopNativeStream
+                                        !isPsPaired -> strings.pairFirstToStreamCta
+                                        else -> strings.startNativeStream
+                                    },
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -482,6 +518,20 @@ fun ScreenControlModal(
                                 Text(strings.sendConsoleStandby, fontWeight = FontWeight.Bold)
                             }
                         }
+                    }
+
+                    // Inline step-by-step guidance whenever the console is not yet paired / linked
+                    val needsConsoleSetup = if (isPlayStation) {
+                        !station.hasPlayStationPairingKeys()
+                    } else {
+                        !isXboxSignedIn || station.xboxLiveId.isBlank()
+                    }
+                    if (needsConsoleSetup) {
+                        InlineSetupGuideCard(
+                            platform = station.platformEnum,
+                            onOpenFullGuide = onOpenSetupGuide,
+                            onStartPairing = if (isPlayStation) onOpenPairing else onOpenXboxAuth
+                        )
                     }
 
                     // Live Network Telemetry & Pairing Status Strip

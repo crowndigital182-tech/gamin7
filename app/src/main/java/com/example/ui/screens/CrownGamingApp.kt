@@ -64,6 +64,7 @@ import com.example.core.i18n.AppLanguage
 import com.example.core.i18n.ArabicStrings
 import com.example.core.i18n.FrenchStrings
 import com.example.core.i18n.LocalAppStrings
+import com.example.core.model.ConsolePlatform
 import com.example.core.model.GamingStation
 import com.example.core.model.VenueProfile
 import com.example.data.repository.LocalLoungeRepository
@@ -143,6 +144,8 @@ fun CrownGamingApp(
     val xboxHomeConsoles by viewModel.xboxHomeConsoles.collectAsStateWithLifecycle()
     val consoleTelemetry by viewModel.consoleTelemetry.collectAsStateWithLifecycle()
     val pairingInProgress by viewModel.pairingInProgress.collectAsStateWithLifecycle()
+    val psnLookupInProgress by viewModel.psnLookupInProgress.collectAsStateWithLifecycle()
+    val pairingError by viewModel.pairingError.collectAsStateWithLifecycle()
     val toast by viewModel.toast.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data ?: VenueProfile(userId = currentUserId)
@@ -167,6 +170,8 @@ fun CrownGamingApp(
     var monitorStationId by remember { mutableStateOf<String?>(null) }
     var pairingStationId by remember { mutableStateOf<String?>(null) }
     var xboxAuthStationId by remember { mutableStateOf<String?>(null) }
+    var setupGuidePlatform by remember { mutableStateOf<ConsolePlatform?>(null) }
+    var setupGuideStationId by remember { mutableStateOf<String?>(null) }
 
     // BackHandler returns from secondary tabs to Postes cleanly
     BackHandler(enabled = currentTab != AppTab.POSTES) {
@@ -213,6 +218,8 @@ fun CrownGamingApp(
                         selectedFilter = selectedFilter,
                         compactGridMode = compactGridMode,
                         pingStatuses = pingStatuses,
+                        consoleTelemetry = consoleTelemetry,
+                        isXboxSignedIn = isXboxSignedIn,
                         onSearchChange = viewModel::setSearchQuery,
                         onFilterChange = viewModel::setFilter,
                         onToggleCompactGrid = viewModel::toggleCompactGridMode,
@@ -228,6 +235,10 @@ fun CrownGamingApp(
                         onTogglePause = viewModel::togglePauseSession,
                         onOpenTransfer = { st -> transferStation = st },
                         onOpenCheckout = { st -> checkoutStation = st },
+                        onOpenSetupGuide = {
+                            setupGuideStationId = null
+                            setupGuidePlatform = stations.firstOrNull()?.platformEnum ?: ConsolePlatform.PS5
+                        },
                         modifier = contentMod
                     )
 
@@ -449,6 +460,10 @@ fun CrownGamingApp(
                         monitorStationId = null
                         editingStation = liveStation
                     },
+                    onOpenSetupGuide = {
+                        setupGuideStationId = liveStation.id
+                        setupGuidePlatform = liveStation.platformEnum
+                    },
                     onDismiss = {
                         viewModel.stopNativeChiakiStream(liveStation.id)
                         viewModel.stopXboxStream(liveStation.id)
@@ -466,6 +481,11 @@ fun CrownGamingApp(
                 PlayStationPairingDialog(
                     station = liveStation,
                     pairingInProgress = pairingInProgress,
+                    psnLookupInProgress = psnLookupInProgress,
+                    pairingError = pairingError,
+                    onFetchPsnAccountId = { code, onResolved ->
+                        viewModel.fetchPsnAccountIdFromAuthCode(code, onResolved)
+                    },
                     onRegisterWithPin = { psnAccId, pin ->
                         viewModel.registerPlayStationWithPin(liveStation, psnAccId, pin) { ok ->
                             if (ok) pairingStationId = null
@@ -476,7 +496,15 @@ fun CrownGamingApp(
                             if (ok) pairingStationId = null
                         }
                     },
-                    onDismiss = { pairingStationId = null }
+                    onClearError = viewModel::clearPairingError,
+                    onOpenSetupGuide = {
+                        setupGuideStationId = liveStation.id
+                        setupGuidePlatform = liveStation.platformEnum
+                    },
+                    onDismiss = {
+                        viewModel.clearPairingError()
+                        pairingStationId = null
+                    }
                 )
             } else {
                 pairingStationId = null
@@ -506,6 +534,28 @@ fun CrownGamingApp(
                 xboxAuthStationId = null
             }
         }
+
+        setupGuidePlatform?.let { initialPlatform ->
+            val targetStation = setupGuideStationId?.let { sid -> stations.firstOrNull { it.id == sid } }
+            ConsoleSetupGuideDialog(
+                initialPlatform = initialPlatform,
+                showStartPairingAction = targetStation != null,
+                onStartPairing = targetStation?.let { st ->
+                    {
+                        if (st.platformEnum == ConsolePlatform.XBOX) {
+                            xboxAuthStationId = st.id
+                            if (isXboxSignedIn) viewModel.refreshXboxHomeConsoles()
+                        } else {
+                            pairingStationId = st.id
+                        }
+                    }
+                },
+                onDismiss = {
+                    setupGuidePlatform = null
+                    setupGuideStationId = null
+                }
+            )
+        }
     }
 }
 
@@ -523,7 +573,7 @@ private fun ToastBannerOverlay(
     ) {
         if (toast != null) {
             Surface(
-                color = if (toast.isError) CrimsonStop else EmeraldToast,
+                color = if (toast.isError) Color(0xFFEF4444) else Color(0xFF10B981),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onDismiss() }
@@ -533,8 +583,8 @@ private fun ToastBannerOverlay(
                     text = toast.message,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (toast.isError) Color.White else Color(0xFF042219),
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+                    color = if (toast.isError) Color.White else Color(0xFF052E16),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
                 )
             }
         }
@@ -548,12 +598,12 @@ private fun CrownBottomNavBar(
     onSelectTab: (AppTab) -> Unit
 ) {
     Surface(
-        color = ObsidianElevated,
+        color = Color(0xFF0C0816),
         tonalElevation = 0.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.navigationBarsPadding()) {
-            HorizontalDivider(color = SurfaceBorder.copy(alpha = 0.7f))
+            HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -564,39 +614,46 @@ private fun CrownBottomNavBar(
             ) {
                 items.forEach { (tab, label, icon) ->
                     val selected = currentTab == tab
-                    val tint = if (selected) NeonPink else TextMuted
-                    Column(
+                    val tint = if (selected) Color(0xFFEC4899) else Color(0xFF8C85A1)
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                             .clickable { onSelectTab(tab) }
                             .testTag("nav_tab_${tab.name.lowercase()}"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = label,
-                            tint = tint,
-                            modifier = Modifier.size(23.dp)
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = tint,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Box(
-                            modifier = Modifier
-                                .width(22.dp)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (selected) NeonPink else Color.Transparent)
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = tint,
+                                modifier = Modifier.size(21.dp)
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = tint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 4.dp)
+                                    .width(24.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xFFEC4899))
+                            )
+                        }
                     }
                 }
             }
